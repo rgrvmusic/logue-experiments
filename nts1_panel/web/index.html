@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NTS-1 CLUE Web</title>
+    <meta name="theme-color" content="#CF1A37">
+    <meta name="description" content="NTS-1 CLUE web control over BLE MIDI and SysEx">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="top-banner">
+        <div class="banner-title">NTS-1 CLUE</div>
+        <div class="connection-indicator" id="connection">
+            <span class="indicator-dot"></span>
+            <span class="indicator-text" id="connectionText">Disconnected</span>
+        </div>
+    </div>
+
+    <div class="container">
+        <section class="section" id="connect-section">
+            <div class="section-title">Connection</div>
+            <div class="status-item" id="connectHint">Connect to the CLUE port named NTS1-CLUE over Web MIDI or Web Bluetooth. Use localhost or HTTPS.</div>
+            <div class="unit-row">
+                <label for="portSelect">MIDI port</label>
+                <select id="portSelect"></select>
+                <button class="octave-btn" id="connectBtn">Connect MIDI</button>
+                <button class="octave-btn" id="btBtn">Connect Bluetooth</button>
+                <button class="octave-btn" id="pingBtn">Ping</button>
+            </div>
+        </section>
+
+        <section class="section" id="params-section">
+            <div class="section-title">
+                <span id="deviceTitle">NTS-1 Parameters</span>
+            </div>
+            <div class="status-item" id="deviceMeta">Not connected. Select the CLUE MIDI port and press Connect.</div>
+            <div class="knob-grid" id="knobs"></div>
+        </section>
+
+        <section class="section" id="units-section">
+            <div class="section-title">Units</div>
+            <div class="status-item">Change the active oscillator, filter and effect types. Values come back over SysEx.</div>
+            <div id="units"></div>
+        </section>
+
+        <section class="section" id="keyboard-section">
+            <div class="section-title">Keyboard</div>
+            <div class="keyboard-controls">
+                <div class="octave-controls">
+                    <button class="octave-btn" id="octaveDown">-</button>
+                    <span id="octaveLabel">C3 - B4</span>
+                    <button class="octave-btn" id="octaveUp">+</button>
+                </div>
+            </div>
+            <div class="keyboard-container visible">
+                <div class="piano-keyboard" id="piano"></div>
+            </div>
+        </section>
+
+        <section class="section" id="log-section">
+            <div class="section-title">Log</div>
+            <div id="log" class="log-box"><div>No messages</div></div>
+        </section>
+    </div>
+
+    <script src="vendor/pad-knob.js"></script>
+    <script src="vendor/piano-keyboard.js"></script>
+    <script type="module" src="app.js"></script>
+</body>
+</html>
