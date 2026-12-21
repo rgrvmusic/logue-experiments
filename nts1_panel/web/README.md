@@ -26,7 +26,7 @@ button. Use Chrome on Android over HTTPS and press Connect Bluetooth. iOS Safari
 fallback. The page then:
 
 - Reads the ten NTS-1 parameter values and six unit types over SysEx.
-- Turns the ten parameter knobs into NTS-1 parameter changes.
+- Turns the parameter knobs into NTS-1 parameter changes.
 - Changes OSC, AMPEG, FILT, MOD, DEL and REV unit types with the `-` and `+`
   buttons.
 - Plays notes from the on-screen keyboard.

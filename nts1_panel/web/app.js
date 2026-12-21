@@ -15,19 +15,37 @@ const CMD = {
     VALUES: 0x42,
     PARAM_ACK: 0x43,
     UNIT_ACK: 0x44,
+    GET_DESCS: 0x05,
+    DESCS: 0x45,
 };
 
 const PARAM_NAMES = [
     'OSC SHAPE',
-    'OSC LFO DEPTH',
+    'OSC SHIFT',
     'OSC LFO RATE',
+    'OSC LFO DEPTH',
     'FILT CUTOFF',
     'FILT PEAK',
+    'FILT LFO RATE',
+    'FILT LFO DEPTH',
     'AMP ATTACK',
     'AMP RELEASE',
+    'AMP LFO RATE',
+    'AMP LFO DEPTH',
+    'MOD TIME',
     'MOD DEPTH',
+    'DEL TIME',
+    'DEL DEPTH',
     'DEL MIX',
+    'REV TIME',
+    'REV DEPTH',
     'REV MIX',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
 ];
 
 const UNIT_NAMES = [
@@ -39,18 +57,71 @@ const UNIT_NAMES = [
     'REV TYPE',
 ];
 
-const MAX_UNIT_TYPE = 63;
+
+
+const unitNameCache = Array.from({ length: 6 }, () => []);
+
+function unitOptions(index) {
+    const cached = unitNameCache[index] || [];
+    const out = [];
+    for (let i = 0; i < cached.length; i++) {
+        if (cached[i]) out.push([cached[i], i]);
+    }
+    return out;
+}
+
+function refreshUnitSelect(index) {
+    const select = unitEls[index];
+    if (!select) return;
+    const value = String(unitValues[index]);
+    const wanted = unitOptions(index);
+    const wantedValues = new Set(wanted.map(([, i]) => String(i)));
+    for (const opt of Array.from(select.options)) {
+        if (!wantedValues.has(opt.value)) select.remove(opt.index);
+    }
+    for (const [name, i] of wanted) {
+        const v = String(i);
+        let opt = Array.from(select.options).find((o) => o.value === v);
+        if (!opt) {
+            opt = new Option(name, v);
+            select.add(opt);
+        } else if (opt.textContent !== name) {
+            opt.textContent = name;
+        }
+    }
+    if (Array.from(select.options).some((o) => o.value === value)) {
+        select.value = value;
+    }
+}
+
+function applyUnitDescriptor(kind, a, b, c, name) {
+    if (kind === 0) {
+        if (a >= unitNameCache.length) return;
+        unitNameCache[a][b] = name;
+        refreshUnitSelect(a);
+    } else if (kind === 1) {
+        const knob = knobEls[a];
+        if (knob) {
+            knob.hidden = false;
+            knob.setAttribute('label', name);
+        }
+    }
+}
+const KNOB_GROUPS = [
+    ['knobs-osc',    [20, 21, 22, 23, 24, 25]],
+    ['knobs-filter', [4, 5, 6, 7]],
+    ['knobs-ampeg',  [8, 9, 10, 11]],
+    ['knobs-mod',    [12, 13]],
+    ['knobs-delay',  [14, 15, 16]],
+    ['knobs-reverb', [17, 18, 19]],
+];
 const READ_INTERVAL_MS = 600;
 
 const connection = $('connection');
+const logBox = $('log');
 const connectionText = $('connectionText');
-const connectHint = $('connectHint');
 const portSelect = $('portSelect');
 const connectBtn = $('connectBtn');
-const deviceMeta = $('deviceMeta');
-const knobs = $('knobs');
-const units = $('units');
-const logBox = $('log');
 const octaveLabel = $('octaveLabel');
 
 let midi = null;
@@ -61,6 +132,8 @@ let btChar = null;
 let btDevice = null;
 let btQueue = Promise.resolve();
 let pollTimer = null;
+let descTimer = null;
+let descFetching = false;
 let rxSysex = [];
 let logLines = 0;
 let piano = null;
@@ -74,17 +147,20 @@ const unitEls = [];
 /* ---------------------------------------------------------------- logging */
 
 function addLog(text, cls) {
-    if (!text) return;
+    if (!logBox) return;
     if (logLines === 0) logBox.innerHTML = '';
     const line = document.createElement('div');
-    line.textContent = (cls === 'err' ? 'error: ' : cls === 'ok' ? 'ok: ' : '') + text;
+    line.textContent = text;
+    if (cls) line.className = cls;
     logBox.appendChild(line);
-    if (++logLines > 120) {
+    logLines++;
+    if (logLines > 100) {
         logBox.removeChild(logBox.firstChild);
         logLines--;
     }
     logBox.scrollTop = logBox.scrollHeight;
 }
+
 
 function setConnection(on, text) {
     connection.classList.toggle('connected', on);
@@ -130,16 +206,13 @@ function refreshPorts() {
     }
 
     if (!portPairs.length) {
-        connectHint.textContent = 'No MIDI ports found. Connect the CLUE over BLE MIDI and press Rescan.';
     } else {
-        connectHint.textContent = `${portPairs.length} MIDI port pair(s). Choose NTS1-CLUE and press Connect.`;
     }
 }
 
 async function connect() {
     if (!window.isSecureContext) {
         setConnection(false, 'Not secure');
-        connectHint.textContent = 'Web MIDI is blocked on plain HTTP. Use http://localhost:8000 or serve the page over HTTPS.';
         addLog('Insecure page origin: Web MIDI is disabled. Use localhost or HTTPS.', 'err');
         return;
     }
@@ -168,7 +241,6 @@ async function connect() {
         return;
     }
     setConnection(false, 'No MIDI');
-    connectHint.textContent = 'No Web MIDI ports and Web Bluetooth is not available. Use Chrome on Android over HTTPS, or desktop Chrome with BLE MIDI.';
     addLog('No MIDI transport available.', 'err');
 }
 
@@ -177,10 +249,31 @@ function stopPolling() {
     pollTimer = null;
 }
 
+function stopDescriptorTimer() {
+    if (descTimer) clearTimeout(descTimer);
+    descTimer = null;
+}
+
+function startDescriptorTimer() {
+    stopDescriptorTimer();
+    descTimer = setTimeout(() => { if (connected()) fetchDescriptors(0); }, 1500);
+}
+
+function fetchDescriptors(pos = 0) {
+    if (pos === 0) {
+        if (descFetching) return;
+        stopDescriptorTimer();
+    }
+    descFetching = true;
+    sendSysEx(CMD.GET_DESCS, [pos & 0x7F]);
+}
+
 function startPolling() {
     stopPolling();
+    descFetching = false;
     sendSysEx(CMD.PING);
     sendSysEx(CMD.READ_ALL);
+    fetchDescriptors(0);
     pollTimer = setInterval(() => {
         if (connected()) sendSysEx(CMD.READ_ALL);
     }, READ_INTERVAL_MS);
@@ -207,7 +300,6 @@ function connectMidi() {
     if (output.open) output.open();
 
     setConnection(true, 'Connected');
-    deviceMeta.textContent = 'Connected to ' + pair.name + '. Reading NTS-1 values over SysEx.';
     addLog('Connected: ' + pair.out.name + ' / ' + pair.input.name, 'ok');
     startPolling();
 }
@@ -236,18 +328,17 @@ async function connectBluetooth() {
                 btChar = null;
                 btDevice = null;
                 stopPolling();
+                descFetching = false; stopDescriptorTimer();
                 setConnection(false, 'Disconnected');
                 addLog('Bluetooth disconnected.', 'err');
             }
         });
 
         setConnection(true, 'Bluetooth');
-        deviceMeta.textContent = 'Connected to NTS1-CLUE over Bluetooth. Reading NTS-1 values over SysEx.';
         addLog('Connected to NTS1-CLUE over Bluetooth', 'ok');
         startPolling();
     } catch (err) {
         setConnection(false, 'Bluetooth error');
-        connectHint.textContent = 'Bluetooth: ' + (err.message || err.name) + '. Press Connect Bluetooth to scan again.';
         addLog('Bluetooth: ' + (err.message || err.name), 'err');
     }
 }
@@ -342,7 +433,6 @@ function handleSysEx(d) {
         const panelId = d[4];
         const count = d[5];
         let at = 6;
-        deviceMeta.textContent = `NTS-1 connected. Panel ID ${panelId}. ${count} values.`;
         for (let i = 0; i < PARAM_NAMES.length && i < count; i++, at += 2) {
             if (at + 1 >= d.length - 1) break;
             const value = d[at] | (d[at + 1] << 7);
@@ -365,23 +455,41 @@ function handleSysEx(d) {
         // Echo is optional; the poll keeps all knobs in sync.
     } else if (cmd === CMD.UNIT_ACK) {
         if (d.length > 5) setUnitDisplay(d[4], d[5]);
+    } else if (cmd === CMD.DESCS) {
+        if (d.length < 7) { descFetching = false; return; }
+        const nextPos = d[4], count = d[5];
+        let at = 6;
+        for (let n = 0; n < count && at + 4 < d.length - 1; n++) {
+            const kind = d[at++], a = d[at++], b = d[at++], c = d[at++], len = d[at++];
+            if (at + len > d.length - 1) break;
+            let name = '';
+            for (let j = 0; j < len; j++) name += String.fromCharCode(d[at + j]);
+            at += len;
+            applyUnitDescriptor(kind, a, b, c, name);
+        }
+        if (count > 0 && nextPos > 0) fetchDescriptors(nextPos);
+        else { descFetching = false; stopDescriptorTimer(); if (connected()) startDescriptorTimer(); }
     }
 }
 
 /* ---------------------------------------------------------------- controls */
 
 function makeKnobs() {
-    for (let i = 0; i < PARAM_NAMES.length; i++) {
-        const el = document.createElement('pad-knob');
-        el.setAttribute('label', PARAM_NAMES[i]);
-        el.setAttribute('sublabel', 'SYSEX 0x03');
-        el.setAttribute('cc', String(i));
-        el.setAttribute('min', '0');
-        el.setAttribute('max', '1023');
-        el.setAttribute('value', '0');
-        el.setAttribute('default', '0');
-        knobs.appendChild(el);
-        knobEls.push(el);
+    for (const [groupId, indices] of KNOB_GROUPS) {
+        const group = $(groupId);
+        for (const i of indices) {
+            const el = document.createElement('pad-knob');
+            el.setAttribute('label', PARAM_NAMES[i]);
+            el.setAttribute('sublabel', 'SYSEX 0x03');
+            el.setAttribute('cc', String(i));
+            el.setAttribute('min', '0');
+            el.setAttribute('max', '1023');
+            el.setAttribute('value', '0');
+            el.setAttribute('default', '0');
+            if (i >= 20) el.hidden = true;
+            group.appendChild(el);
+            knobEls[i] = el;
+        }
     }
 }
 
@@ -394,7 +502,7 @@ function setKnobValue(index, value) {
     el.setAttribute('display', String(value));
 }
 
-knobs.addEventListener('cc-change', (event) => {
+$('segments').addEventListener('cc-change', (event) => {
     const { cc, value } = event.detail;
     if (cc < 0 || cc >= PARAM_NAMES.length) return;
     pendingSet.set(cc, { value, until: performance.now() + 600 });
@@ -407,35 +515,65 @@ function makeUnits() {
         const row = document.createElement('div');
         row.className = 'unit-row';
         const label = document.createElement('span');
-        label.textContent = UNIT_NAMES[i];
-        const minus = document.createElement('button');
-        minus.className = 'octave-btn';
-        minus.textContent = '-';
-        const value = document.createElement('span');
-        value.className = 'unit-value';
-        value.textContent = '0';
-        const plus = document.createElement('button');
-        plus.className = 'octave-btn';
-        plus.textContent = '+';
-        minus.addEventListener('click', () => stepUnit(i, -1));
-        plus.addEventListener('click', () => stepUnit(i, 1));
-        row.append(label, minus, value, plus);
-        units.appendChild(row);
-        unitEls.push(value);
+        label.textContent = 'TYPE';
+        const select = document.createElement('select');
+        select.className = 'unit-select';
+        unitOptions(i).forEach(([name, value]) => {
+            select.add(new Option(name, String(value)));
+        });
+        select.addEventListener('change', () => {
+            const value = Number(select.value);
+            setUnitDisplay(i, value);
+            sendSysEx(CMD.SET_UNIT, [i, value]);
+            setTimeout(() => { if (connected()) fetchDescriptors(0); }, 350);
+        });
+        row.append(label, select);
+        const host = $('unit-' + i);
+        if (host) host.appendChild(row);
+        unitEls.push(select);
     }
 }
 
 function setUnitDisplay(index, value) {
-    if (index < 0 || index >= unitEls.length) return;
+    const select = unitEls[index];
+    if (!select) return;
+    if (index === 0 && unitValues[0] !== value) {
+        for (let i = 20; i < 26; i++) {
+            const knob = knobEls[i];
+            if (knob) { knob.hidden = true; knob.setAttribute('label', ''); }
+        }
+    }
     unitValues[index] = value;
-    unitEls[index].textContent = String(value);
+    const text = String(value);
+    if (Array.from(select.options).some((o) => o.value === text)) {
+        select.value = text;
+    }
 }
 
-function stepUnit(index, delta) {
-    const next = Math.max(0, Math.min(MAX_UNIT_TYPE, unitValues[index] + delta));
-    setUnitDisplay(index, next);
-    sendSysEx(CMD.SET_UNIT, [index, next]);
+/* ------------------------------------------------------------- fullscreen */
+
+function wireFullscreen(button, target) {
+    button.addEventListener('click', async () => {
+        if (document.fullscreenElement) {
+            if (document.exitFullscreen) await document.exitFullscreen();
+        } else if (target.requestFullscreen) {
+            await target.requestFullscreen().catch(() => {});
+        }
+    });
+
+    target.addEventListener('click', async (e) => {
+        if (!document.fullscreenElement) return;
+        const rect = target.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        if (x >= rect.width - 42 && x <= rect.width - 10 &&
+            y >= 10 && y <= 42) {
+            if (document.exitFullscreen) await document.exitFullscreen();
+        }
+    });
 }
+
+wireFullscreen($('keyboardFullscreen'), $('keyboard-section'));
 
 /* ---------------------------------------------------------------- keyboard */
 
@@ -492,9 +630,7 @@ refreshPorts();
 
 if (!window.isSecureContext) {
     setConnection(false, 'Not secure');
-    connectHint.textContent = 'Web MIDI is blocked on plain HTTP. Use http://localhost:8000 or serve the page over HTTPS.';
     addLog('Insecure page origin: Web MIDI is disabled. Use localhost or HTTPS.', 'err');
 } else {
-    connectHint.textContent = 'Press Connect MIDI or Connect Bluetooth to start.';
 }
 

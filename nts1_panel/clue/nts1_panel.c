@@ -386,9 +386,15 @@ bool nts1_panel_request_unit_desc(nts1_panel_t *p, uint8_t unit_type_id,
   return tx_push_event(p, NTS1_TX_EV_REQ_UNIT_DESC, unit_type_id, index);
 }
 
-bool nts1_panel_request_edit_param_desc(nts1_panel_t *p, uint8_t index) {
+bool nts1_panel_request_edit_param_desc_for(nts1_panel_t *p,
+                                            uint8_t unit_type_id,
+                                            uint8_t index) {
   return tx_push_event(p, NTS1_TX_EV_REQ_EDIT_PARAM_DESC,
-                       NTS1_PARAM_OSC_TYPE, index);
+                       unit_type_id, index);
+}
+
+bool nts1_panel_request_edit_param_desc(nts1_panel_t *p, uint8_t index) {
+  return nts1_panel_request_edit_param_desc_for(p, NTS1_PARAM_OSC_TYPE, index);
 }
 
 bool nts1_panel_request_value(nts1_panel_t *p, uint8_t param_id,

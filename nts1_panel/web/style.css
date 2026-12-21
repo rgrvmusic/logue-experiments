@@ -770,6 +770,8 @@ body:not(.connected) #effect-section,
 body:not(.connected) #config-section,
 body:not(.connected) #seq-section,
 body:not(.connected) #unit-section,
+body:not(.connected) #units-section,
+body:not(.connected) .param-section,
 body:not(.connected) #keyboard-section,
 body:not(.connected) #uploadBtn {
     display: none;
@@ -1457,6 +1459,15 @@ body:not(.connected) #uploadBtn {
     background: var(--bg-primary);
     border-radius: 4px;
     padding: 6px 10px;
+}
+
+.unit-select {
+    min-width: 130px;
+    padding: 6px 8px;
+    background: var(--bg-primary);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: var(--text-primary);
 }
 
 .log-box {

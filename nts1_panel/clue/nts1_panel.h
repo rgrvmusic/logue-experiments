@@ -228,6 +228,9 @@ bool nts1_panel_request_unit_count(nts1_panel_t *p, uint8_t unit_type_id);
 bool nts1_panel_request_unit_desc(nts1_panel_t *p, uint8_t unit_type_id,
                                   uint8_t index);
 bool nts1_panel_request_edit_param_desc(nts1_panel_t *p, uint8_t index);
+bool nts1_panel_request_edit_param_desc_for(nts1_panel_t *p,
+                                            uint8_t unit_type_id,
+                                            uint8_t index);
 bool nts1_panel_request_value(nts1_panel_t *p, uint8_t param_id,
                               uint8_t sub_id);
 bool nts1_panel_request_sys_version(nts1_panel_t *p);

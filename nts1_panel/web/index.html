@@ -3,10 +3,13 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
     <title>NTS-1 CLUE Web</title>
     <meta name="theme-color" content="#CF1A37">
     <meta name="description" content="NTS-1 CLUE web control over BLE MIDI and SysEx">
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="style.css?v=19">
 </head>
 <body>
     <div class="top-banner">
@@ -20,7 +23,6 @@
     <div class="container">
         <section class="section" id="connect-section">
             <div class="section-title">Connection</div>
-            <div class="status-item" id="connectHint">Connect to the CLUE port named NTS1-CLUE over Web MIDI or Web Bluetooth. Use localhost or HTTPS.</div>
             <div class="unit-row">
                 <label for="portSelect">MIDI port</label>
                 <select id="portSelect"></select>
@@ -30,22 +32,44 @@
             </div>
         </section>
 
-        <section class="section" id="params-section">
-            <div class="section-title">
-                <span id="deviceTitle">NTS-1 Parameters</span>
-            </div>
-            <div class="status-item" id="deviceMeta">Not connected. Select the CLUE MIDI port and press Connect.</div>
-            <div class="knob-grid" id="knobs"></div>
-        </section>
-
-        <section class="section" id="units-section">
-            <div class="section-title">Units</div>
-            <div class="status-item">Change the active oscillator, filter and effect types. Values come back over SysEx.</div>
-            <div id="units"></div>
-        </section>
+        <div id="segments">
+            <section class="section param-section" id="seg-osc">
+                <div class="section-title">OSC</div>
+                <div id="unit-0"></div>
+                <div class="knob-grid" id="knobs-osc"></div>
+            </section>
+            <section class="section param-section" id="seg-filter">
+                <div class="section-title">FILTER</div>
+                <div id="unit-2"></div>
+                <div class="knob-grid" id="knobs-filter"></div>
+            </section>
+            <section class="section param-section" id="seg-ampeg">
+                <div class="section-title">AMPEG</div>
+                <div id="unit-1"></div>
+                <div class="knob-grid" id="knobs-ampeg"></div>
+            </section>
+            <section class="section param-section" id="seg-mod">
+                <div class="section-title">MOD</div>
+                <div id="unit-3"></div>
+                <div class="knob-grid" id="knobs-mod"></div>
+            </section>
+            <section class="section param-section" id="seg-delay">
+                <div class="section-title">DELAY</div>
+                <div id="unit-4"></div>
+                <div class="knob-grid" id="knobs-delay"></div>
+            </section>
+            <section class="section param-section" id="seg-reverb">
+                <div class="section-title">REVERB</div>
+                <div id="unit-5"></div>
+                <div class="knob-grid" id="knobs-reverb"></div>
+            </section>
+        </div>
 
         <section class="section" id="keyboard-section">
-            <div class="section-title">Keyboard</div>
+            <div class="section-title">
+                <span>Keyboard</span>
+                <button class="icon-btn" id="keyboardFullscreen" title="Toggle Fullscreen">⛶</button>
+            </div>
             <div class="keyboard-controls">
                 <div class="octave-controls">
                     <button class="octave-btn" id="octaveDown">-</button>
@@ -66,6 +90,6 @@
 
     <script src="vendor/pad-knob.js"></script>
     <script src="vendor/piano-keyboard.js"></script>
-    <script type="module" src="app.js"></script>
+    <script type="module" src="app.js?v=19"></script>
 </body>
 </html>
