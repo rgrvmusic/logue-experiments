@@ -9,7 +9,7 @@
     <title>NTS-1 CLUE Web</title>
     <meta name="theme-color" content="#CF1A37">
     <meta name="description" content="NTS-1 CLUE web control over BLE MIDI and SysEx">
-    <link rel="stylesheet" href="style.css?v=36">
+    <link rel="stylesheet" href="style.css?v=49">
 </head>
 <body>
     <div class="top-banner">
@@ -33,6 +33,13 @@
                 <button class="octave-btn" id="connectBtn">Connect MIDI</button>
                 <button class="octave-btn" id="btBtn">Connect Bluetooth</button>
                 <button class="octave-btn" id="pingBtn">Ping</button>
+            </div>
+            <div class="unit-row">
+                <label for="extMidiSelect">External input</label>
+                <select id="extMidiSelect"><option value="">Off</option></select>
+                <label class="ext-listen"><input id="extListenNotes" type="checkbox" checked> Listen notes</label>
+                <label class="ext-listen"><input id="extListenCC" type="checkbox"> Listen CC</label>
+                <button class="octave-btn" id="btKeyboardBtn">Connect BLE MIDI</button>
             </div>
         </section>
         </div>
@@ -136,6 +143,6 @@
 
     <script src="vendor/pad-knob.js"></script>
     <script src="vendor/piano-keyboard.js"></script>
-    <script type="module" src="app.js?v=36"></script>
+    <script type="module" src="app.js?v=49"></script>
 </body>
 </html>

@@ -1538,3 +1538,6 @@ body:not(.connected) #uploadBtn {
     overflow-y: auto;
     color: #aaa;
 }
+
+.ext-listen { display: inline-flex; align-items: center; gap: 6px; }
+.ext-listen input { width: auto; }

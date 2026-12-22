@@ -235,6 +235,7 @@ let midi = null;
 let portPairs = [];
 let output = null;
 let input = null;
+let extInput = null;
 let btChar = null;
 let btDevice = null;
 let btQueue = Promise.resolve();
@@ -249,6 +250,7 @@ let baseOctave = 4;
 const knobEls = [];
 const pendingSet = new Map();
 const unitValues = new Array(UNIT_NAMES.length).fill(0);
+const unitZeroStreak = new Array(UNIT_NAMES.length).fill(0);
 const unitEls = [];
 
 /* ---------------------------------------------------------------- logging */
@@ -283,6 +285,117 @@ function pairName(pair) {
     return pair.out.name || pair.input.name || 'MIDI';
 }
 
+function handleExternalMessage(data) {
+    if (!data || data.length < 2) return;
+    if (!connected()) return;
+    const status = data[0] & 0xF0;
+    if (status === 0x80 || status === 0x90) {
+        const box = document.getElementById('extListenNotes');
+        if (!box || !box.checked) return;
+        const note = data[1] & 0x7F;
+        const rawVel = data[data.length - 1] & 0x7F;
+        const on = status === 0x90 && rawVel > 0;
+        const vel = on ? rawVel : 0;
+        const msg = on ? [0x90, note, vel] : [0x80, note, 0];
+        sendRaw(msg);
+    } else if (status === 0xB0) {
+        const box = document.getElementById('extListenCC');
+        if (!box || !box.checked) return;
+        if (data.length < 3) return;
+        sendRaw([0xB0, data[1] & 0x7F, data[2] & 0x7F]);
+    }
+}
+
+function handleExternalMidi(event) {
+    const data = event && event.data;
+    if (!data) return;
+    handleExternalMessage(Array.from(data));
+}
+
+let btKeyboardDevice = null;
+let btKeyboardChar = null;
+let btKeyboardStatus = 0;
+let btKeyboardData = [];
+
+function onBtKeyboardNotify(event) {
+    const v = new Uint8Array(event.target.value.buffer);
+    if (v.length < 2) return;
+    let at = 1;
+    if (v[at] & 0x80) at++;
+    for (; at < v.length; at++) {
+        const b = v[at];
+        if (b >= 0xF8) continue;
+        if (b & 0x80) {
+            if (b >= 0xF0) { btKeyboardStatus = 0; btKeyboardData = []; continue; }
+            btKeyboardStatus = b;
+            btKeyboardData = [];
+            continue;
+        }
+        if (!btKeyboardStatus) continue;
+        btKeyboardData.push(b);
+        const high = btKeyboardStatus & 0xF0;
+        const need = (high === 0xC0 || high === 0xD0) ? 1 : 2;
+        if (btKeyboardData.length >= need) {
+            handleExternalMessage([btKeyboardStatus, ...btKeyboardData.slice(0, need)]);
+            btKeyboardData = [];
+        }
+    }
+}
+
+async function connectBtKeyboard() {
+    if (!navigator.bluetooth) {
+        addLog('Web Bluetooth not available', 'err');
+        return;
+    }
+    try {
+        if (btKeyboardChar) {
+            try { btKeyboardChar.removeEventListener('characteristicvaluechanged', onBtKeyboardNotify); } catch (e) {}
+            await btKeyboardChar.stopNotifications().catch(() => {});
+        }
+        if (btKeyboardDevice) {
+            try { btKeyboardDevice.gatt.disconnect(); } catch (e) {}
+        }
+        const device = await navigator.bluetooth.requestDevice({
+            acceptAllDevices: true,
+            optionalServices: [BT_SERVICE],
+        });
+        const server = await device.gatt.connect();
+        const service = await server.getPrimaryService(BT_SERVICE);
+        const chr = await service.getCharacteristic(BT_CHARACTERISTIC);
+        await chr.startNotifications();
+        chr.addEventListener('characteristicvaluechanged', onBtKeyboardNotify);
+        btKeyboardDevice = device;
+        btKeyboardChar = chr;
+        btKeyboardStatus = 0; btKeyboardData = [];
+        device.addEventListener('gattserverdisconnected', () => {
+            if (btKeyboardDevice === device) {
+                btKeyboardChar = null;
+                btKeyboardDevice = null;
+                addLog('BLE MIDI keyboard disconnected', 'err');
+            }
+        });
+        addLog('BLE MIDI keyboard: ' + (device.name || 'connected'), 'ok');
+    } catch (err) {
+        addLog('BLE MIDI keyboard: ' + (err.message || err.name), 'err');
+    }
+}
+
+function applyExternalMidi() {
+    if (extInput && extInput.onmidimessage === handleExternalMidi) extInput.onmidimessage = null;
+    extInput = null;
+    if (!midi) return;
+    const select = document.getElementById('extMidiSelect');
+    const value = select ? select.value : '';
+    if (!value) return;
+    const all = Array.from(midi.inputs.values());
+    const found = all.find((port) => String(port.id) === value);
+    if (!found) return;
+    if (found === input) return;
+    extInput = found;
+    extInput.onmidimessage = handleExternalMidi;
+    if (extInput.open) extInput.open();
+}
+
 function refreshPorts() {
     if (!midi) return;
     const outs = Array.from(midi.outputs.values());
@@ -314,9 +427,39 @@ function refreshPorts() {
         if (clue >= 0) portSelect.value = String(clue);
     }
 
-    if (!portPairs.length) {
-    } else {
+    const extSelect = document.getElementById('extMidiSelect');
+    if (extSelect) {
+        const prevExt = extSelect.value;
+        extSelect.innerHTML = '';
+        extSelect.add(new Option('Off', ''));
+        for (const port of ins) {
+            const pname = port.name || 'MIDI input';
+            if (port === input || /clue/i.test(pname)) continue;
+            extSelect.add(new Option(pname, String(port.id)));
+        }
+        if (prevExt && Array.from(extSelect.options).some((o) => o.value === prevExt)) {
+            extSelect.value = prevExt;
+        }
     }
+    applyExternalMidi();
+}
+
+async function initMidiAccess() {
+    if (!window.isSecureContext || !navigator.requestMIDIAccess) return false;
+    if (!midi) {
+        try {
+            midi = await navigator.requestMIDIAccess({ sysex: true });
+            midi.onstatechange = () => {
+                refreshPorts();
+                if (connected()) addLog('MIDI ports changed.', 'err');
+            };
+        } catch (err) {
+            addLog('MIDI access refused: ' + err.name, 'err');
+            return false;
+        }
+    }
+    refreshPorts();
+    return !!midi;
 }
 
 async function connect() {
@@ -326,18 +469,7 @@ async function connect() {
         return;
     }
     if (navigator.requestMIDIAccess) {
-        if (!midi) {
-            try {
-                midi = await navigator.requestMIDIAccess({ sysex: true });
-                midi.onstatechange = () => {
-                    refreshPorts();
-                    if (connected()) addLog('MIDI ports changed.', 'err');
-                };
-            } catch (err) {
-                addLog('MIDI access refused: ' + err.name, 'err');
-            }
-        }
-        if (midi) {
+        if (await initMidiAccess()) {
             refreshPorts();
             if (portPairs.length) {
                 connectMidi();
@@ -405,6 +537,8 @@ function connectMidi() {
     output = pair.out;
     input = pair.input;
     input.onmidimessage = onMidiMessage;
+    refreshPorts();
+    applyExternalMidi();
     if (input.open) input.open();
     if (output.open) output.open();
 
@@ -540,12 +674,15 @@ function handleSysEx(d) {
         for (let i = 5; i < d.length - 1; i++) text += String.fromCharCode(d[i]);
         addLog('CLUE replied: ' + text, 'ok');
     } else if (cmd === CMD.VALUES) {
+        if (d.length < 7) return;
         const panelId = d[4];
         const count = d[5];
+        if (count < 1 || d.length < 6 + count * 2 + 1) return;
         let at = 6;
         for (let i = 0; i < READ_PARAM_COUNT && i < count; i++, at += 2) {
             if (at + 1 >= d.length - 1) break;
             const value = d[at] | (d[at + 1] << 7);
+            if (value > 1023) continue;
             const pending = pendingSet.get(i);
             if (pending) {
                 if (performance.now() < pending.until && value !== pending.value) {
@@ -559,11 +696,20 @@ function handleSysEx(d) {
         }
         for (let i = 0; i < UNIT_NAMES.length && READ_PARAM_COUNT + i < count; i++, at += 2) {
             if (at + 1 >= d.length - 1) break;
-            setUnitDisplay(i, d[at] | (d[at + 1] << 7));
+            const uv = d[at] | (d[at + 1] << 7);
+            if (uv > 24) continue;
+            if (uv === 0 && unitValues[i] !== 0) {
+                unitZeroStreak[i]++;
+                if (unitZeroStreak[i] < 2) continue;
+            } else {
+                unitZeroStreak[i] = 0;
+            }
+            setUnitDisplay(i, uv);
         }
     } else if (cmd === CMD.EXT_VALUES) {
         if (d.length < 7) return;
         const count = d[5];
+        if (d.length < 6 + count * 2 + 1) return;
         let at = 6;
         for (let i = 0; i < count && at + 1 < d.length - 1; i++, at += 2) {
             setKnobValue(READ_PARAM_COUNT + i, d[at] | (d[at + 1] << 7));
@@ -641,7 +787,7 @@ function makeUnits() {
         });
         select.addEventListener('change', () => {
             const value = Number(select.value);
-            setUnitDisplay(i, value);
+            setUnitDisplay(i, value, true);
             sendSysEx(CMD.SET_UNIT, [i, value]);
             for (const delay of [550, 1100, 1800]) {
                 setTimeout(() => {
@@ -658,10 +804,12 @@ function makeUnits() {
     }
 }
 
-function setUnitDisplay(index, value) {
+function setUnitDisplay(index, value, forceClear = false) {
     const select = unitEls[index];
     if (!select) return;
-    if (unitValues[index] !== value) {
+    const oldValue = unitValues[index];
+    if (oldValue !== value) {
+        if (forceClear) {
         if (index === 0) {
             for (const slot of [0, 1]) {
                 const knob = knobEls[slot];
@@ -684,6 +832,7 @@ function setUnitDisplay(index, value) {
                     if (knob) { knob.hidden = true; knob.setAttribute('label', ''); }
                 }
             }
+        }
         }
     }
     unitValues[index] = value;
@@ -944,10 +1093,18 @@ openMenu(false);
 
 connectBtn.addEventListener('click', connect);
 $('btBtn').addEventListener('click', connectBluetooth);
+$('btKeyboardBtn').addEventListener('click', connectBtKeyboard);
 $('pingBtn').addEventListener('click', () => sendSysEx(CMD.PING));
 portSelect.addEventListener('change', () => {
     if (connected()) connect();
 });
+
+const extSelectEl = document.getElementById('extMidiSelect');
+if (extSelectEl) extSelectEl.addEventListener('change', applyExternalMidi);
+for (const id of ['extListenNotes', 'extListenCC']) {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('change', applyExternalMidi);
+}
 
 makeKnobs();
 makeUnits();
@@ -955,6 +1112,7 @@ refreshAllUnitKnobs();
 makePiano();
 makeSequencer();
 refreshPorts();
+if (window.isSecureContext && navigator.requestMIDIAccess) initMidiAccess();
 
 if (!window.isSecureContext) {
     setConnection(false, 'Not secure');

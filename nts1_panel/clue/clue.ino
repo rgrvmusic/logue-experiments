@@ -41,6 +41,7 @@
 static uint8_t g_lcd_items[PAGE_COUNT][5];
 static uint8_t g_lcd_rows[PAGE_COUNT];
 static uint8_t g_lcd_pages;
+static uint8_t g_summary_page;
 static void lcd_rebuild_pages(void);
 
 struct Param { char name[16]; uint8_t id; uint8_t sub; uint16_t value; bool known; };
@@ -339,12 +340,9 @@ static void lcd_add_slots(uint8_t base, uint8_t n) {
 }
 static void lcd_rebuild_pages(void) {
   g_lcd_pages = 0;
-  if (g_lcd_pages < PAGE_COUNT) {
-    g_lcd_rows[g_lcd_pages] = 6;
-    g_lcd_pages++;
-  }
   uint8_t items[5];
   bool osc_on = g_units[0].known && g_units[0].value != 0 && strcmp(lcd_unit_name(0), "OFF") != 0;
+  bool filt_on = !(g_units[2].known && strcmp(lcd_unit_name(2), "OFF") == 0);
   if (osc_on) {
     uint8_t total = osc_param_count();
     uint8_t n = 0;
@@ -356,7 +354,9 @@ static void lcd_rebuild_pages(void) {
     if (n) lcd_add_page(items, n);
     items[0] = 2; items[1] = 3; lcd_add_page(items, 2);
   }
-  items[0]=4; items[1]=5; items[2]=6; items[3]=7; lcd_add_page(items, 4);
+  if (filt_on) {
+    items[0]=4; items[1]=5; items[2]=6; items[3]=7; lcd_add_page(items, 4);
+  }
   uint8_t egc = eg_param_count();
   if (egc) { items[0]=8; items[1]=9; items[2]=10; items[3]=11; lcd_add_page(items, egc > 4 ? 4 : egc); }
   for (uint8_t m = 3; m <= 5; m++) {
@@ -368,9 +368,14 @@ static void lcd_rebuild_pages(void) {
     }
     if (n) lcd_add_page(items, n);
   }
-  if (g_lcd_pages == 0) { g_lcd_rows[0] = 6; g_lcd_pages = 1; }
+  g_summary_page = g_lcd_pages;
+  if (g_lcd_pages < PAGE_COUNT) {
+    g_lcd_rows[g_lcd_pages] = 6;
+    g_lcd_pages++;
+  }
   if (g_page >= g_lcd_pages) g_page = 0;
 }
+
 static uint8_t lcd_page_rows(uint8_t p) { return p < g_lcd_pages ? g_lcd_rows[p] : 0; }
 static uint8_t lcd_page_item(uint8_t p, uint8_t r) {
   if (p >= g_lcd_pages || r >= g_lcd_rows[p]) return 0xFF;
@@ -791,17 +796,18 @@ static void release_panel_note(uint8_t note) {
     (void)nts1_panel_note_on(&g_panel, prev, g_note_vel[prev]);
   }
 }
-/* Map CC 16..25 to the displayed NTS-1 parameters. */
+/* Map CC 16..20 to the rows on the current LCD parameter page. */
 static void handle_cc(uint8_t cc, uint8_t val) {
-  for (uint8_t i = 0; i < 10; ++i) {
-    if (CC_MAP[i][0] == cc) {
-      uint8_t idx = CC_MAP[i][1];
-      uint16_t v = ((uint16_t)val * 1023u + 63u) / 127u;
-      g_params[idx].value = v; g_params[idx].known = true; g_dirty = true;
-      send_param(g_params[idx].id, g_params[idx].sub, v);
-      return;
-    }
-  }
+  if (cc < 16u || cc >= 16u + PAGE_SIZE) return;
+  if (g_page >= g_lcd_pages || g_page == g_summary_page) return;
+  uint8_t row = (uint8_t)(cc - 16u);
+  if (row >= g_lcd_rows[g_page]) return;
+  uint8_t idx = g_lcd_items[g_page][row];
+  if (idx >= PARAM_COUNT) return;
+  uint16_t v = ((uint16_t)val * 1023u + 63u) / 127u;
+  g_params[idx].value = v; g_params[idx].known = true;
+  g_dirty = true; g_page_dirty = true;
+  send_param(g_params[idx].id, g_params[idx].sub, v);
 }
 /* Parse MIDI bytes, queue notes and handle CC and SysEx. */
 static void midi_byte(uint8_t b) {
@@ -829,6 +835,7 @@ static void midi_byte(uint8_t b) {
     else {
       g_note_vel[note] = g_midi_data[1];
       g_pending_on[note] = g_midi_data[1]; g_held_until[note] = millis() + 20000u; g_off_due[note] = 0;
+
     }
   } else if (type == 0x80) {
     uint8_t note = g_midi_data[0] & 0x7F;
@@ -961,7 +968,7 @@ static void draw_summary_row(uint8_t r) {
   g_tft.print(name);
 }
 static void draw_page_row(uint8_t r) {
-  if (g_page == 0) { draw_summary_row(r); return; }
+  if (g_page == g_summary_page) { draw_summary_row(r); return; }
   uint8_t idx = lcd_page_item(g_page, r);
   if (idx >= PARAM_COUNT) return;
   g_tft.fillRect(0, 50 + r * 30, 240, 20, ST77XX_BLACK);
@@ -1006,7 +1013,7 @@ static void draw_status(void) {
 }
 /* Draw one changed numeric value cell. */
 static void draw_value_row(uint8_t r) {
-  if (g_page == 0) return;
+  if (g_page == g_summary_page) return;
   uint8_t idx = lcd_page_item(g_page, r);
   if (idx >= PARAM_COUNT) return;
   uint16_t v = g_params[idx].known ? g_params[idx].value : 0xFFFFu;
@@ -1046,7 +1053,7 @@ static void display_service(void) {
     }
     uint8_t rows = lcd_page_rows(g_page);
     if (g_page_row < rows) {
-      if (g_page == 0) draw_summary_row(g_page_row);
+      if (g_page == g_summary_page) draw_summary_row(g_page_row);
       else {
         uint8_t idx = lcd_page_item(g_page, g_page_row);
         if (idx < PARAM_COUNT) { g_shown_valid[idx] = 0; draw_page_row(g_page_row); }
@@ -1057,7 +1064,7 @@ static void display_service(void) {
     return;
   }
   if (!g_dirty) return;
-  if (g_page == 0) { g_dirty = false; return; }
+  if (g_page == g_summary_page) { g_dirty = false; return; }
   for (uint8_t r = 0; r < lcd_page_rows(g_page); ++r) {
     uint8_t idx = lcd_page_item(g_page, r);
     if (idx >= PARAM_COUNT) continue;
