@@ -47,12 +47,10 @@ const PARAM_NAMES = [
     'REV TIME',
     'REV DEPTH',
     'REV MIX',
-    '',
-    '',
-    '',
-    '',
-    '',
-    '',
+    '', '', '', '', '', '', '',
+    '', '', '', '', '', '', '',
+    '', '', '', '', '', '', '',
+    '', '', '', '', '', '', '',
 ];
 
 const UNIT_NAMES = [
@@ -67,6 +65,93 @@ const UNIT_NAMES = [
 
 
 const unitNameCache = Array.from({ length: 6 }, () => []);
+const unitParamCount = Array.from({ length: 6 }, () => []);
+const EDIT_RANGES = {
+    0: [20, 7],
+    3: [27, 7],
+    4: [34, 7],
+    5: [41, 7],
+};
+const FIXED_RANGES = {
+    0: [0, 4],
+    1: [8, 4],
+    2: [4, 4],
+    3: [12, 13],
+    4: [14, 15, 16],
+    5: [17, 18, 19],
+};
+const FX_PARAM_NAMES = {"Acid Comp":["AMOUNT","THRESHOLD"],"Acid Distort":["DRIVE","SHAPE"],"Acid Filter":["FREQUENCY","RESONANCE","AMOUNT","WAVE","DECAY","MODE"],"AcidFX":["DRIVE","SHAPE","FREQ","RESO","AMOUNT","WAVE","DECAY","MODE","COMP","THRESH"],"AMIGA":["TYPE","DEPTH"],"RFX DLY":["TIME","FDBK","MIX"],"DISTORT":["DRIVE","MIX"],"RFX DRIVE":["CUTOFF","DRIVE","RES","LOW","MID","HIGH","MIX"],"E2 Filters":["CUTOFF","RESO","TYPE","DRIVE","MIX"],"RFX EQ":["LOW","HIGH","MID"],"RFX FILT":["CUTOFF","RES"],"RB COMP":["AMOUNT","THRESHOLD"],"RB DIST":["DRIVE","SHAPE"],"RB PCF":["FREQUENCY","RESONANCE","AMOUNT","WAVE","DECAY","MODE"],"RBX":["DRIVE","SHAPE","FREQ","RESO","AMOUNT","WAVE","DECAY","MODE","COMP","THRESH"],"RFX REV":["SIZE","DAMP","MIX"],"RFX":["CUTOFF","DRIVE","RES","LOW","MID","HIGH","MIX"],"700R":["LP CUT","HP CUT","RESO","BRIGHT"],"RG700S":["CUTOFF","RESO","MODE","BRIGHT"],"RG20":["CUTOFF","RES","DRIVE","MODE"],"TSTRCH":["TIME","MIX"]};
+const EG_PARAM_NAMES = {
+    ADSR: ["ATTACK", "DECAY", "SUSTAIN", "RELEASE"],
+    AHR: ["ATTACK", "HOLD", "RELEASE"],
+    AR: ["ATTACK", "RELEASE"],
+    "AR LOOP": ["ATTACK", "RELEASE", "LOOP"],
+    OPEN: [],
+};
+const EDIT_SLOT_MODULE = {};
+
+function showKnob(index, on) {
+    const knob = knobEls[index];
+    if (!knob) return;
+    knob.hidden = !on;
+}
+
+function refreshUnitKnobs(index) {
+    const value = unitValues[index];
+    const unitName = (unitNameCache[index] && unitNameCache[index][value]) || '';
+    if (index === 0) {
+        const off = value === 0;
+        for (let i = 0; i < 4; i++) showKnob(i, !off);
+        const count = unitParamCount[0][value] || 0;
+        for (let i = 0; i < 7; i++) {
+            const knob = knobEls[20 + i];
+            const hasLabel = knob && knob.getAttribute('label');
+            showKnob(20 + i, !off && i < count && !!hasLabel);
+        }
+    } else if (index === 1) {
+        const names = EG_PARAM_NAMES[unitName];
+        const fixed = FIXED_RANGES[1];
+        for (let i = 0; i < 4; i++) {
+            const knob = knobEls[fixed[0] + i];
+            if (!knob) continue;
+            if (names) {
+                showKnob(fixed[0] + i, i < names.length);
+                if (i < names.length) knob.setAttribute('label', names[i]);
+            } else {
+                showKnob(fixed[0] + i, true);
+            }
+        }
+    } else if (index === 2) {
+        for (const i of FIXED_RANGES[2]) showKnob(i, true);
+    } else {
+        const off = value === 0;
+        const fixed = FIXED_RANGES[index];
+        const fixedCount = fixed.length;
+        const editRange = EDIT_RANGES[index];
+        const names = FX_PARAM_NAMES[unitName];
+        if (names) {
+            for (let i = 0; i < fixedCount; i++) {
+                showKnob(fixed[i], !off && i < names.length);
+                if (i < names.length) knobEls[fixed[i]].setAttribute('label', names[i]);
+            }
+            for (let i = 0; i < editRange[1]; i++) {
+                const param = fixedCount + i;
+                const knob = knobEls[editRange[0] + i];
+                if (!knob) continue;
+                const on = !off && param < names.length;
+                showKnob(editRange[0] + i, on);
+                if (on) knob.setAttribute('label', names[param]);
+            }
+        } else {
+            for (let i = 0; i < editRange[1]; i++) showKnob(editRange[0] + i, false);
+            for (const i of fixed) showKnob(i, !off);
+        }
+    }
+}
+
+function refreshAllUnitKnobs() {
+    for (let i = 0; i < 6; i++) refreshUnitKnobs(i);
+}
 
 function unitOptions(index) {
     const cached = unitNameCache[index] || [];
@@ -105,22 +190,25 @@ function applyUnitDescriptor(kind, a, b, c, name) {
     if (kind === 0) {
         if (a >= unitNameCache.length) return;
         unitNameCache[a][b] = name;
+        unitParamCount[a][b] = c;
         refreshUnitSelect(a);
+        refreshUnitKnobs(a);
     } else if (kind === 1) {
         const knob = knobEls[a];
         if (knob) {
-            knob.hidden = false;
             knob.setAttribute('label', name);
+            refreshAllUnitKnobs();
         }
     }
 }
 const KNOB_GROUPS = [
-    ['knobs-osc',    [20, 21, 22, 23, 24, 25, 0, 1, 2, 3]],
-    ['knobs-filter', [4, 5, 6, 7]],
-    ['knobs-ampeg',  [8, 9, 10, 11]],
-    ['knobs-mod',    [12, 13]],
-    ['knobs-delay',  [14, 15, 16]],
-    ['knobs-reverb', [17, 18, 19]],
+    ['knobs-osc',        [20, 21, 22, 23, 24, 25, 26]],
+    ['knobs-osc-common', [0, 1, 2, 3]],
+    ['knobs-filter',     [4, 5, 6, 7]],
+    ['knobs-ampeg',      [8, 9, 10, 11]],
+    ['knobs-mod',        [27, 28, 29, 30, 31, 32, 33, 12, 13]],
+    ['knobs-delay',      [34, 35, 36, 37, 38, 39, 40, 14, 15, 16]],
+    ['knobs-reverb',     [41, 42, 43, 44, 45, 46, 47, 17, 18, 19]],
 ];
 const READ_INTERVAL_MS = 600;
 
@@ -337,7 +425,7 @@ async function connectBluetooth() {
                 stopPolling();
                 descFetching = false; stopDescriptorTimer();
                 setConnection(false, 'Disconnected');
-                if (seqPlaying) { seqPlaying = false; $('seqPlay').textContent = 'Play'; }
+                if (seqPlaying) { seqPlaying = false; $('seqPlay').textContent = 'Play'; stopSeqTimer(); setSeqCurrentStep(0); }
                 addLog('Bluetooth disconnected.', 'err');
             }
         });
@@ -516,6 +604,7 @@ $('segments').addEventListener('cc-change', (event) => {
     pendingSet.set(cc, { value, until: performance.now() + 600 });
     setKnobValue(cc, value);
     sendSysEx(CMD.SET_PARAM, [cc, value & 0x7F, (value >> 7) & 0x7F]);
+    seqRecordKnob(cc, value);
 });
 
 function makeUnits() {
@@ -545,10 +634,14 @@ function makeUnits() {
 function setUnitDisplay(index, value) {
     const select = unitEls[index];
     if (!select) return;
-    if (index === 0 && unitValues[0] !== value) {
-        for (let i = 20; i < 26; i++) {
-            const knob = knobEls[i];
-            if (knob) { knob.hidden = true; knob.setAttribute('label', ''); }
+    if (unitValues[index] !== value) {
+        const range = EDIT_RANGES[index];
+        if (range) {
+            const [base, count] = range;
+            for (let i = 0; i < count; i++) {
+                const knob = knobEls[base + i];
+                if (knob) { knob.hidden = true; knob.setAttribute('label', ''); }
+            }
         }
     }
     unitValues[index] = value;
@@ -556,6 +649,7 @@ function setUnitDisplay(index, value) {
     if (Array.from(select.options).some((o) => o.value === text)) {
         select.value = text;
     }
+    refreshUnitKnobs(index);
 }
 
 /* ------------------------------------------------------------- fullscreen */
@@ -624,21 +718,28 @@ window.addEventListener('pagehide', releaseHeldNotes);
 
 /* -------------------------------------------------------------- sequencer */
 
-const seqNote = new Array(64).fill(0);
-const seqVel = new Array(64).fill(0);
-const seqGate = new Array(64).fill(0);
-const seqMotion = Array.from({ length: 64 }, () => new Array(64).fill(-1));
+const SEQ_STEPS = 16;
+const seqNote = new Array(SEQ_STEPS).fill(0);
+const seqVel = new Array(SEQ_STEPS).fill(0);
+const seqGate = new Array(SEQ_STEPS).fill(0);
+const seqMotion = Array.from({ length: PARAM_NAMES.length }, () => new Array(SEQ_STEPS).fill(-1));
 const seqStepEls = [];
 let seqPlaying = false;
-let seqParamIndex = 0;
+let seqMotionRec = false;
+let seqCurrentStep = 0;
+let seqTimer = null;
 
 function seqBpmValue() { return Math.max(30, Math.min(300, Number($('seqBpm').value) || 120)); }
-function seqLenValue() { return Math.max(1, Math.min(64, Number($('seqLen').value) || 16)); }
+
+function seqParamName(index) {
+    const label = knobEls[index] && knobEls[index].getAttribute('label');
+    return label || PARAM_NAMES[index] || ('EDIT ' + (index - 19));
+}
 
 function makeSequencer() {
     const grid = $('seqGrid');
     grid.innerHTML = '';
-    for (let i = 0; i < 64; i++) {
+    for (let i = 0; i < SEQ_STEPS; i++) {
         const b = document.createElement('button');
         b.className = 'seq-step';
         b.textContent = String(i + 1);
@@ -646,36 +747,51 @@ function makeSequencer() {
         grid.appendChild(b);
         seqStepEls.push(b);
     }
-    const param = $('seqParam');
-    param.innerHTML = '';
-    PARAM_NAMES.forEach((name, i) => param.add(new Option(name || ('EDIT ' + (i - 19)), String(i))));
-    param.addEventListener('change', () => { seqParamIndex = Number(param.value); renderMotionLane(); });
-    renderMotionLane();
+    renderMotionList();
     $('seqPlay').addEventListener('click', toggleSeqPlay);
-    $('seqBpm').addEventListener('change', () => sendSysEx(CMD.SEQ_BPM, [seqBpmValue() & 0x7F, (seqBpmValue() >> 7) & 0x7F]));
-    $('seqLen').addEventListener('change', () => { updateSeqLengthView(); sendSysEx(CMD.SEQ_LEN, [seqLenValue()]); });
+    $('seqRec').addEventListener('click', toggleSeqMotionRec);
+    $('seqBpm').addEventListener('change', () => {
+        sendSysEx(CMD.SEQ_BPM, [seqBpmValue() & 0x7F, (seqBpmValue() >> 7) & 0x7F]);
+        if (seqPlaying) startSeqTimer();
+    });
     $('seqClear').addEventListener('click', clearSequencer);
-    $('seqLaneClear').addEventListener('click', clearMotionLane);
+    $('seqMotionClear').addEventListener('click', clearMotion);
     $('seqClock').addEventListener('change', () => {
         const ext = Number($('seqClock').value) === 1;
         $('seqBpm').disabled = ext;
         sendSysEx(CMD.SEQ_CLOCK, [ext ? 1 : 0]);
+        if (seqPlaying) startSeqTimer();
     });
-    updateSeqLengthView();
+    sendSysEx(CMD.SEQ_LEN, [SEQ_STEPS]);
 }
 
-function updateSeqLengthView() {
-    const len = seqLenValue();
-    seqStepEls.forEach((el, i) => { el.style.opacity = i < len ? '1' : '0.35'; });
+function setSeqCurrentStep(step) {
+    seqCurrentStep = step;
+    seqStepEls.forEach((el, i) => el.classList.toggle('current', i === step));
+}
+
+function stopSeqTimer() {
+    if (seqTimer) clearInterval(seqTimer);
+    seqTimer = null;
+}
+
+function startSeqTimer() {
+    stopSeqTimer();
+    if (!seqPlaying || Number($('seqClock').value) === 1) return;
+    const interval = Math.max(30, Math.round(60000 / seqBpmValue() / 4));
+    setSeqCurrentStep(0);
+    seqTimer = setInterval(() => {
+        setSeqCurrentStep((seqCurrentStep + 1) % SEQ_STEPS);
+    }, interval);
 }
 
 function toggleSeqStep(i) {
-    if (i >= seqLenValue()) return;
     const note = Math.max(1, Math.min(127, Number($('seqNote').value) || 60));
     const vel = Math.max(1, Math.min(127, Number($('seqVel').value) || 100));
     seqGate[i] = seqGate[i] ? 0 : 1;
     if (seqGate[i]) { seqNote[i] = note; seqVel[i] = vel; }
     seqStepEls[i].classList.toggle('active', !!seqGate[i]);
+    setSeqCurrentStep(i);
     sendSysEx(CMD.SEQ_STEP, [i, seqGate[i] ? seqNote[i] : 0, seqVel[i], seqGate[i]]);
 }
 
@@ -683,51 +799,95 @@ function toggleSeqPlay() {
     seqPlaying = !seqPlaying;
     $('seqPlay').textContent = seqPlaying ? 'Stop' : 'Play';
     sendSysEx(CMD.SEQ_PLAY, [seqPlaying ? 1 : 0]);
+    if (seqPlaying) startSeqTimer();
+    else { stopSeqTimer(); setSeqCurrentStep(0); }
+}
+
+function toggleSeqMotionRec() {
+    seqMotionRec = !seqMotionRec;
+    $('seqRec').classList.toggle('active', seqMotionRec);
+    $('seqRec').textContent = seqMotionRec ? 'Rec on' : 'Rec motion';
+}
+
+function sendSeqMotion(step, param, value) {
+    const v = value < 0 ? 0x3FFF : value;
+    sendSysEx(CMD.SEQ_MOTION, [step, param, v & 0x7F, (v >> 7) & 0x7F]);
+}
+
+function seqRecordKnob(param, value) {
+    if (!seqMotionRec || !connected()) return;
+    if (param < 0 || param >= PARAM_NAMES.length) return;
+    seqMotion[param][seqCurrentStep] = value;
+    sendSeqMotion(seqCurrentStep, param, value);
+    seqStepEls[seqCurrentStep].classList.add('motion');
+    renderMotionList();
+}
+
+function renderMotionList() {
+    const host = $('seqMotionList');
+    if (!host) return;
+    host.innerHTML = '';
+    let count = 0;
+    for (let step = 0; step < SEQ_STEPS; step++) {
+        for (let p = 0; p < PARAM_NAMES.length; p++) {
+            const value = seqMotion[p][step];
+            if (value < 0) continue;
+            count++;
+            const row = document.createElement('div');
+            row.className = 'seq-motion-item';
+            const text = document.createElement('span');
+            text.textContent = String(step + 1) + '  ' + seqParamName(p) + '  ' + value;
+            const remove = document.createElement('button');
+            remove.textContent = 'x';
+            remove.addEventListener('click', () => {
+                seqMotion[p][step] = -1;
+                sendSeqMotion(step, p, -1);
+                refreshMotionMarks();
+                renderMotionList();
+            });
+            row.append(text, remove);
+            host.appendChild(row);
+        }
+    }
+    if (!count) {
+        const empty = document.createElement('div');
+        empty.className = 'seq-motion-empty';
+        empty.textContent = 'No motion recorded';
+        host.appendChild(empty);
+    }
+}
+
+function refreshMotionMarks() {
+    for (let step = 0; step < SEQ_STEPS; step++) {
+        let has = false;
+        for (let p = 0; p < PARAM_NAMES.length; p++) {
+            if (seqMotion[p][step] >= 0) { has = true; break; }
+        }
+        seqStepEls[step].classList.toggle('motion', has);
+    }
+}
+
+function clearMotion() {
+    for (let step = 0; step < SEQ_STEPS; step++) {
+        for (let p = 0; p < PARAM_NAMES.length; p++) {
+            if (seqMotion[p][step] < 0) continue;
+            seqMotion[p][step] = -1;
+            sendSeqMotion(step, p, -1);
+        }
+    }
+    refreshMotionMarks();
+    renderMotionList();
 }
 
 function clearSequencer() {
-    for (let i = 0; i < 64; i++) {
+    for (let i = 0; i < SEQ_STEPS; i++) {
         seqGate[i] = 0; seqNote[i] = 0; seqVel[i] = 0;
         seqStepEls[i].classList.remove('active');
-        for (let p = 0; p < seqMotion.length; p++) seqMotion[p][i] = -1;
+        for (let p = 0; p < PARAM_NAMES.length; p++) seqMotion[p][i] = -1;
     }
-    renderMotionLane();
+    refreshMotionMarks();
+    renderMotionList();
     sendSysEx(CMD.SEQ_CLEAR, []);
-}
-
-function sendSeqMotion(step, value) {
-    const v = value < 0 ? 0x3FFF : value;
-    sendSysEx(CMD.SEQ_MOTION, [step, seqParamIndex, v & 0x7F, (v >> 7) & 0x7F]);
-}
-
-function renderMotionLane() {
-    const host = $('seqMotion');
-    host.innerHTML = '';
-    for (let i = 0; i < 64; i++) {
-        const cell = document.createElement('div');
-        cell.className = 'seq-motion-cell';
-        const input = document.createElement('input');
-        input.type = 'range'; input.min = '-1'; input.max = '1023'; input.step = '1';
-        input.value = String(seqMotion[seqParamIndex][i]);
-        const label = document.createElement('span');
-        label.textContent = seqMotion[seqParamIndex][i] < 0 ? '-' : String(seqMotion[seqParamIndex][i]);
-        input.addEventListener('input', () => {
-            const v = Number(input.value);
-            seqMotion[seqParamIndex][i] = v;
-            label.textContent = v < 0 ? '-' : String(v);
-            sendSeqMotion(i, v);
-        });
-        cell.append(input, label);
-        host.appendChild(cell);
-    }
-}
-
-function clearMotionLane() {
-    for (let i = 0; i < 64; i++) {
-        seqMotion[seqParamIndex][i] = -1;
-        sendSeqMotion(i, -1);
-    }
-    renderMotionLane();
 }
 
 /* ---------------------------------------------------------------- startup */
@@ -741,6 +901,7 @@ portSelect.addEventListener('change', () => {
 
 makeKnobs();
 makeUnits();
+refreshAllUnitKnobs();
 makePiano();
 makeSequencer();
 refreshPorts();

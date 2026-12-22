@@ -251,10 +251,11 @@ static void parser_feed(nts1_panel_t *p, uint8_t byte) {
     if (clean == 0xBEu) {
       /* Panel-ID allocation is accepted regardless of the current ID. */
       p->rx_cmd = NTS1_PANEL_CMD_OTHER;
-    } else if ((clean & 0x38u) == (uint8_t)(p->panel_id << 3)) {
-      p->rx_cmd = (uint8_t)(clean & 0x07u);
     } else {
-      p->rx_cmd = 0; /* addressed to another panel / unknown */
+      /* The mkII main board tags messages with panel ID 0. Accept commands
+       * regardless of the address bits so a panel that booted before the
+       * main board still receives the descriptor and value replies. */
+      p->rx_cmd = (uint8_t)(clean & 0x07u);
     }
     return;
   }
@@ -313,6 +314,12 @@ void nts1_panel_init(nts1_panel_t *p, const nts1_panel_handlers_t *handlers,
   p->handlers = handlers;
   p->user = user;
   p->panel_id = NTS1_PANEL_ID_DEFAULT;
+  p->variant = NTS1_VARIANT_MK1;
+}
+
+void nts1_panel_set_variant(nts1_panel_t *p, nts1_variant_t variant) {
+  p->variant = (uint8_t)variant;
+  if (variant == NTS1_VARIANT_MK2) p->panel_id = 0;
 }
 
 void nts1_panel_rx_byte(nts1_panel_t *p, uint8_t byte) {
@@ -376,6 +383,8 @@ bool nts1_panel_param_change(nts1_panel_t *p, uint8_t param_id,
   };
   return tx_push(p, frame, sizeof(frame));
 }
+
+bool nts1_panel_raw(nts1_panel_t *p, const uint8_t *frame, size_t len) { return tx_push(p, frame, len); }
 
 bool nts1_panel_request_unit_count(nts1_panel_t *p, uint8_t unit_type_id) {
   return tx_push_event(p, NTS1_TX_EV_REQ_UNIT_COUNT, unit_type_id, 0x00u);

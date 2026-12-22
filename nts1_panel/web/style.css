@@ -1338,47 +1338,104 @@ body:not(.connected) #uploadBtn {
     display: none !important;
 }
 
-/* 64-step sequencer. Gates are white, the playhead is the connection green,
- * and the selected step is the one the note/velocity knobs edit. */
-.seq-transport {
+.seq-controls,
+.seq-motion-controls {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     flex-wrap: wrap;
-    margin-bottom: 8px;
+    font-size: 12px;
+}
+
+.seq-controls input[type="number"] {
+    width: 52px;
+    background: #111;
+    color: #ddd;
+    border: 1px solid #333;
+    border-radius: 3px;
+    padding: 2px 4px;
+    font-size: 12px;
+}
+
+.seq-controls select {
+    background: #111;
+    color: #ddd;
+    border: 1px solid #333;
+    border-radius: 3px;
+    font-size: 12px;
 }
 
 .seq-grid {
     display: grid;
     grid-template-columns: repeat(16, minmax(0, 1fr));
     gap: 4px;
-    margin: 10px 0;
+    margin: 8px 0;
 }
 
-.seq-cell {
+.seq-step {
     aspect-ratio: 1 / 1;
+    min-width: 0;
     padding: 0;
     border: 1px solid #333;
     border-radius: 3px;
     background: #1a1a1a;
+    color: #555;
+    font-size: 10px;
     cursor: pointer;
 }
 
-.seq-cell.gate {
+.seq-step.active {
     background: #d0d0d0;
+    color: #111;
 }
 
-.seq-cell.current {
+.seq-step.current {
     box-shadow: inset 0 0 0 2px #00FF00;
 }
 
-.seq-cell.selected {
+.seq-step.selected {
     border-color: #888;
 }
 
-/* Past the pattern end: the cell keeps its note but will not sound. */
-.seq-cell.out {
-    opacity: 0.35;
+.seq-step.motion {
+    border-color: #ff6600;
+}
+
+.seq-motion-controls {
+    justify-content: space-between;
+    color: #888;
+    margin-bottom: 4px;
+}
+
+.seq-motion-list {
+    max-height: 92px;
+    overflow-y: auto;
+    background: #0a0a0a;
+    border: 1px solid #222;
+    border-radius: 3px;
+    font-size: 11px;
+    color: #999;
+}
+
+.seq-motion-item {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 3px 6px;
+    border-bottom: 1px solid #161616;
+}
+
+.seq-motion-item button {
+    background: none;
+    border: 0;
+    color: #777;
+    font-size: 11px;
+    cursor: pointer;
+}
+
+.seq-motion-empty {
+    padding: 4px 6px;
+    color: #555;
 }
 
 @media (max-width: 700px) {

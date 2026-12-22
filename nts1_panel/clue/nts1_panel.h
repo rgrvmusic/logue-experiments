@@ -38,6 +38,11 @@ enum {
   NTS1_TX_EV_REQ_VALUE = 0x13
 };
 
+typedef enum {
+  NTS1_VARIANT_MK1 = 0,
+  NTS1_VARIANT_MK2 = 1
+} nts1_variant_t;
+
 /* Main board -> panel event IDs (second byte after the size byte). */
 enum {
   NTS1_RX_EV_NOTE_OFF = 0x00,
@@ -183,6 +188,7 @@ typedef struct nts1_panel {
   const nts1_panel_handlers_t *handlers;
   void *user;
   uint8_t panel_id; /* 0..7 */
+  uint8_t variant;  /* nts1_variant_t */
 
   /* TX ring: written by the main loop, read by the SPI ISR. */
   volatile uint16_t tx_head;
@@ -204,6 +210,7 @@ typedef struct nts1_panel {
 /* Init handler. handlers may be NULL. */
 void nts1_panel_init(nts1_panel_t *p, const nts1_panel_handlers_t *handlers,
                      void *user);
+void nts1_panel_set_variant(nts1_panel_t *p, nts1_variant_t variant);
 
 /* SPI RX: one byte from the main board. */
 void nts1_panel_rx_byte(nts1_panel_t *p, uint8_t byte);
@@ -224,6 +231,7 @@ bool nts1_panel_note_off(nts1_panel_t *p, uint8_t note);
 bool nts1_panel_param_change(nts1_panel_t *p, uint8_t param_id,
                              uint8_t sub_id, uint16_t value);
 
+bool nts1_panel_raw(nts1_panel_t *p, const uint8_t *frame, size_t len);
 bool nts1_panel_request_unit_count(nts1_panel_t *p, uint8_t unit_type_id);
 bool nts1_panel_request_unit_desc(nts1_panel_t *p, uint8_t unit_type_id,
                                   uint8_t index);

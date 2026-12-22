@@ -9,7 +9,7 @@
     <title>NTS-1 CLUE Web</title>
     <meta name="theme-color" content="#CF1A37">
     <meta name="description" content="NTS-1 CLUE web control over BLE MIDI and SysEx">
-    <link rel="stylesheet" href="style.css?v=23">
+    <link rel="stylesheet" href="style.css?v=30">
 </head>
 <body>
     <div class="top-banner">
@@ -38,25 +38,10 @@
                 <div id="unit-0"></div>
                 <div class="knob-grid" id="knobs-osc"></div>
             </section>
-            <section class="section param-section" id="seq-section">
-                <div class="section-title">Sequencer</div>
-                <div class="seq-controls">
-                    <button class="octave-btn" id="seqPlay">Play</button>
-                    <label>Clock <select id="seqClock"><option value="0">Internal BPM</option><option value="1">NTS-1 / MIDI</option></select></label>
-                    <label>BPM <input id="seqBpm" type="number" min="30" max="300" value="120"></label>
-                    <label>Steps <input id="seqLen" type="number" min="1" max="64" value="16"></label>
-                    <label>Note <input id="seqNote" type="number" min="1" max="127" value="60"></label>
-                    <label>Vel <input id="seqVel" type="number" min="1" max="127" value="100"></label>
-                    <button class="octave-btn" id="seqClear">Clear</button>
-                </div>
-                <div id="seqGrid" class="seq-grid"></div>
-                <div class="seq-motion-controls">
-                    <label>Motion <select id="seqParam"></select></label>
-                    <button class="octave-btn" id="seqLaneClear">Clear Lane</button>
-                </div>
-                <div id="seqMotion" class="seq-motion"></div>
+            <section class="section param-section" id="seg-osc-common">
+                <div class="section-title">OSC COMMON</div>
+                <div class="knob-grid" id="knobs-osc-common"></div>
             </section>
-
             <section class="section param-section" id="seg-filter">
                 <div class="section-title">FILTER</div>
                 <div id="unit-2"></div>
@@ -101,6 +86,25 @@
             </div>
         </section>
 
+        <section class="section param-section" id="seq-section">
+            <div class="section-title">Sequencer</div>
+            <div class="seq-controls">
+                <button class="octave-btn" id="seqPlay">Play</button>
+                <button class="octave-btn" id="seqRec">Rec motion</button>
+                <label>BPM <input id="seqBpm" type="number" min="30" max="300" value="120"></label>
+                <label>Note <input id="seqNote" type="number" min="1" max="127" value="60"></label>
+                <label>Vel <input id="seqVel" type="number" min="1" max="127" value="100"></label>
+                <label>Clock <select id="seqClock"><option value="0">Internal</option><option value="1">External</option></select></label>
+                <button class="octave-btn" id="seqClear">Clear</button>
+            </div>
+            <div id="seqGrid" class="seq-grid"></div>
+            <div class="seq-motion-controls">
+                <span>Motion</span>
+                <button class="octave-btn" id="seqMotionClear">Clear motion</button>
+            </div>
+            <div id="seqMotionList" class="seq-motion-list"><div class="seq-motion-empty">No motion recorded</div></div>
+        </section>
+
         <section class="section" id="log-section">
             <div class="section-title">Log</div>
             <div id="log" class="log-box"><div>No messages</div></div>
@@ -109,6 +113,6 @@
 
     <script src="vendor/pad-knob.js"></script>
     <script src="vendor/piano-keyboard.js"></script>
-    <script type="module" src="app.js?v=23"></script>
+    <script type="module" src="app.js?v=30"></script>
 </body>
 </html>
