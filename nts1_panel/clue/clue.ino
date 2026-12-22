@@ -35,7 +35,18 @@
 #define PARAM_COUNT 26u
 #define UNIT_COUNT 6u
 #define PAGE_SIZE 5u
-#define PAGE_COUNT 6u
+#define PAGE_COUNT 8u
+static const uint8_t g_page_items[PAGE_COUNT][5] = {
+  {0, 0, 0, 0, 0},
+  {20, 21, 22, 23, 24},
+  {25, 0, 1, 2, 3},
+  {4, 5, 6, 7, 0xFF},
+  {8, 9, 10, 11, 0xFF},
+  {12, 13, 0xFF, 0xFF, 0xFF},
+  {14, 15, 16, 0xFF, 0xFF},
+  {17, 18, 19, 0xFF, 0xFF},
+};
+static const uint8_t g_page_rows[PAGE_COUNT] = {6, 5, 5, 4, 4, 2, 3, 3};
 
 struct Param { char name[16]; uint8_t id; uint8_t sub; uint16_t value; bool known; };
 static Param g_params[PARAM_COUNT] = {
@@ -95,6 +106,9 @@ static uint8_t g_midi_data[2];
 static uint8_t g_midi_count;
 static uint32_t g_held_until[128];
 static uint8_t g_held_count;
+static uint8_t g_note_stack[128];
+static uint8_t g_note_stack_n;
+static uint8_t g_note_vel[128];
 static uint32_t g_off_due[128];
 static uint8_t g_pending_on[128];
 static uint32_t g_last_note_ms;
@@ -102,6 +116,7 @@ static bool g_ble_connected;
 static bool g_dirty = true;
 static bool g_page_dirty = true;
 static uint8_t g_page_row = 0;
+static bool g_page_clear = true;
 static bool g_status_dirty = true;
 #define UNIT_TYPE_COUNT 6
 #define MAX_UNITS 16
@@ -117,9 +132,17 @@ static bool g_desc_wait, g_unit_got, g_edit_got;
 static uint32_t g_desc_last;
 static uint8_t g_last_type[UNIT_TYPE_COUNT];
 static bool g_desc_single_type;
+static uint8_t g_prio_type, g_prio_idx, g_prio_retry;
+static bool g_prio_pending, g_prio_wait;
+static uint32_t g_prio_last;
 static void note_unit_type_change(uint8_t ti, uint8_t v) {
   if (ti >= UNIT_TYPE_COUNT || g_last_type[ti] == v) return;
   g_last_type[ti] = v;
+  g_page_dirty = true; g_page_row = 0;
+  if (v < MAX_UNITS && !g_unit_name_ok[ti][v]) {
+    g_prio_type = ti; g_prio_idx = v; g_prio_retry = 2; g_prio_pending = true; g_prio_wait = false;
+    g_desc_wait = false; g_unit_got = false;
+  }
   if (g_desc_phase >= 1) {
     for (uint8_t i = 0; i < PARAM_COUNT; i++) g_param_edit_ok[i] = 0;
     g_desc_phase = 1; g_desc_type = ti; g_desc_idx = 0; g_desc_single_type = true;
@@ -129,6 +152,16 @@ static void note_unit_type_change(uint8_t ti, uint8_t v) {
 static bool g_panel_ready;
 static uint16_t g_shown[PARAM_COUNT];
 static uint8_t g_shown_valid[PARAM_COUNT];
+#define SEQ_MAX_STEPS 64u
+#define SEQ_MOTION_OFF 0x3FFFu
+static uint8_t seq_len = 16u, seq_bpm = 120u, seq_running = 0u, seq_pos = 0u;
+static bool seq_ext_clock = false;
+static uint8_t seq_note[SEQ_MAX_STEPS], seq_vel[SEQ_MAX_STEPS], seq_gate[SEQ_MAX_STEPS];
+static uint16_t seq_motion[PARAM_COUNT][SEQ_MAX_STEPS];
+static bool seq_note_active;
+static uint8_t seq_active_note;
+static uint32_t seq_off_ms, seq_next_ms;
+static void seq_advance(uint32_t now);
 
 /* Drive PANEL_ACK and the local CSN jumper output. */
 static void ack_write(bool high) {
@@ -295,13 +328,71 @@ static void sysex_handle(const uint8_t *d, size_t n) {
     }
   } else if (d[2] == 0x05 && n >= 4) {
     send_descriptors(d[3] & 0x7F);
+  } else if (d[2] == 0x10 && n >= 4) {
+    uint8_t run = d[3] & 1;
+    if (run) {
+      seq_running = 1; seq_pos = 0; seq_next_ms = millis(); seq_note_active = false;
+    } else {
+      seq_running = 0;
+      if (seq_note_active) { seq_note_active = false; (void)nts1_panel_note_off(&g_panel, seq_active_note); }
+    }
+  } else if (d[2] == 0x11 && n >= 5) {
+    uint16_t bpm = (uint16_t)(d[3] & 0x7F) | ((uint16_t)(d[4] & 0x7F) << 7);
+    if (bpm < 30u) bpm = 30u; if (bpm > 300u) bpm = 300u;
+    seq_bpm = (uint8_t)bpm;
+  } else if (d[2] == 0x12 && n >= 4) {
+    uint8_t len = d[3] & 0x7F;
+    if (len < 1u) len = 1u; if (len > SEQ_MAX_STEPS) len = SEQ_MAX_STEPS;
+    seq_len = len; if (seq_pos >= seq_len) seq_pos = 0;
+  } else if (d[2] == 0x13 && n >= 7) {
+    uint8_t step = d[3] & 0x7F;
+    if (step < SEQ_MAX_STEPS) {
+      seq_note[step] = d[4] & 0x7F; seq_vel[step] = d[5] & 0x7F; seq_gate[step] = d[6] & 1;
+    }
+  } else if (d[2] == 0x14 && n >= 7) {
+    uint8_t step = d[3] & 0x7F, param = d[4] & 0x7F;
+    uint16_t val = (uint16_t)(d[5] & 0x7F) | ((uint16_t)(d[6] & 0x7F) << 7);
+    if (step < SEQ_MAX_STEPS && param < PARAM_COUNT) seq_motion[param][step] = val;
+  } else if (d[2] == 0x15) {
+    g_note_stack_n = 0; g_held_count = 0;
+  memset(seq_note, 0, sizeof(seq_note)); memset(seq_gate, 0, sizeof(seq_gate));
+    for (uint8_t p = 0; p < PARAM_COUNT; p++) for (uint8_t i = 0; i < SEQ_MAX_STEPS; i++) seq_motion[p][i] = SEQ_MOTION_OFF;
+  } else if (d[2] == 0x16 && n >= 4) {
+    seq_ext_clock = (d[3] & 1) != 0;
   }
 }
 
 /* Send note off for every held note. Used for panic and disconnect. */
 static void release_all_notes(void) {
-  for (uint8_t i = 0; i < 128; ++i) {
-    if (g_held_until[i]) { g_held_until[i] = 0; g_off_due[i] = 0; g_pending_on[i] = 0; if (g_held_count) g_held_count--; (void)nts1_panel_note_off(&g_panel, i); }
+  for (uint8_t i = 0; i < g_note_stack_n; i++) {
+    (void)nts1_panel_note_off(&g_panel, g_note_stack[i]);
+  }
+  g_note_stack_n = 0;
+  g_held_count = 0;
+  for (uint8_t i = 0; i < 128; ++i) { g_held_until[i] = 0; g_off_due[i] = 0; g_pending_on[i] = 0; }
+}
+static void note_stack_remove(uint8_t note) {
+  for (uint8_t i = 0; i < g_note_stack_n; i++) {
+    if (g_note_stack[i] == note) {
+      for (uint8_t j = i; j + 1u < g_note_stack_n; j++) g_note_stack[j] = g_note_stack[j + 1u];
+      g_note_stack_n--;
+      if (g_held_count) g_held_count--;
+      return;
+    }
+  }
+}
+static void release_panel_note(uint8_t note) {
+  int pos = -1;
+  for (uint8_t i = 0; i < g_note_stack_n; i++) if (g_note_stack[i] == note) pos = (int)i;
+  if (pos < 0) { g_held_until[note] = 0; g_off_due[note] = 0; return; }
+  bool was_top = (pos == (int)g_note_stack_n - 1);
+  note_stack_remove(note);
+  g_held_until[note] = 0; g_off_due[note] = 0;
+  (void)nts1_panel_note_off(&g_panel, note);
+  if (was_top && g_note_stack_n > 0u) {
+    uint8_t prev = g_note_stack[g_note_stack_n - 1u];
+    (void)nts1_panel_note_off(&g_panel, prev);
+    (void)nts1_panel_note_on(&g_panel, prev, g_note_vel[prev]);
   }
 }
 /* Map CC 16..25 to the displayed NTS-1 parameters. */
@@ -340,7 +431,7 @@ static void midi_byte(uint8_t b) {
     g_last_note_ms = millis();
     if (g_midi_data[1] == 0) { if (g_held_until[note]) g_off_due[note] = millis() + 60u; }
     else {
-      if (!g_held_until[note]) g_held_count++;
+      g_note_vel[note] = g_midi_data[1];
       g_pending_on[note] = g_midi_data[1]; g_held_until[note] = millis() + 20000u; g_off_due[note] = 0;
     }
   } else if (type == 0x80) {
@@ -379,18 +470,22 @@ static void update_param(uint8_t id, uint8_t sub, uint16_t v) {
 }
 static void cb_note_off(void *, uint8_t) {}
 static void cb_note_on(void *, uint8_t, uint8_t) {}
-static void cb_tick(void *) {}
+static void cb_tick(void *) { if (seq_running && seq_ext_clock) seq_advance(millis()); }
 static void cb_ud(void *, const nts1_unit_desc_t *d) {
   int type = -1;
   for (uint8_t i = 0; i < UNIT_TYPE_COUNT; i++) if (g_unit_type_ids[i] == d->main_id) type = i;
-  uint8_t idx = d->sub_id;
-  if (type >= 0 && idx < MAX_UNITS) {
+  int idx = d->sub_id;
+  if (g_prio_pending && g_prio_wait) { type = g_prio_type; idx = g_prio_idx; }
+  else if ((type < 0 || idx >= MAX_UNITS) && g_desc_phase == 0 && g_desc_wait) { type = g_desc_type; idx = g_desc_idx; }
+  if (type >= 0 && type < UNIT_TYPE_COUNT && idx >= 0 && idx < MAX_UNITS) {
     uint8_t j = 0;
     while (j < DESC_NAME_LEN && d->name[j]) { g_unit_names[type][idx][j] = d->name[j]; j++; }
     g_unit_names[type][idx][j] = 0;
     g_unit_name_ok[type][idx] = 1;
     g_unit_param_count[type][idx] = d->param_count;
-    if (g_desc_phase == 0 && g_desc_wait && type == g_desc_type && idx == g_desc_idx) g_unit_got = true;
+    g_page_dirty = true; g_page_row = 0;
+    if (g_prio_pending && g_prio_wait && type == g_prio_type && idx == (int)g_prio_idx) g_unit_got = true;
+    else if (g_desc_phase == 0 && g_desc_wait && type == g_desc_type && idx == (int)g_desc_idx) g_unit_got = true;
   }
 }
 static void cb_ed(void *, const nts1_edit_param_desc_t *d) {
@@ -431,9 +526,30 @@ static void cb_pc(void *, uint8_t id, uint8_t sub, uint16_t v) { update_param(id
 static void cb_pid(void *, uint8_t) { g_page_dirty = true; g_panel_ready = true; g_desc_phase = 0; g_desc_type = 0; g_desc_idx = 0; g_desc_wait = false; g_unit_got = false; g_edit_got = false; }
 static const nts1_panel_handlers_t HANDLERS = {cb_note_off,cb_note_on,cb_tick,cb_ud,cb_ed,cb_val,cb_pc,cb_pid};
 
-/* Draw one parameter label and value row. */
+/* Draw one display row. Page 0 lists selected units; other pages list parameters. */
+static const uint8_t g_summary_order[6] = {0, 2, 1, 3, 4, 5};
+static const char *g_summary_labels[6] = {"OSC", "FLT", "EG", "MOD", "DEL", "REV"};
+static void draw_summary_row(uint8_t r) {
+  uint8_t u = g_summary_order[r];
+  int y = 42 + r * 26;
+  g_tft.fillRect(0, y, 240, 20, ST77XX_BLACK);
+  g_tft.setTextSize(2);
+  g_tft.setTextColor(ST77XX_WHITE);
+  g_tft.setCursor(4, y);
+  g_tft.print(g_summary_labels[r]);
+  const char *name = "--";
+  if (g_units[u].known) {
+    uint8_t v = (uint8_t)g_units[u].value;
+    if (v < MAX_UNITS && g_unit_name_ok[u][v]) name = g_unit_names[u][v];
+    else name = "?";
+  }
+  g_tft.setTextColor(ST77XX_GREEN);
+  g_tft.setCursor(60, y);
+  g_tft.print(name);
+}
 static void draw_page_row(uint8_t r) {
-  uint8_t idx = (uint8_t)(g_page * PAGE_SIZE + r);
+  if (g_page == 0) { draw_summary_row(r); return; }
+  uint8_t idx = g_page_items[g_page][r];
   if (idx >= PARAM_COUNT) return;
   g_tft.fillRect(0, 50 + r * 30, 240, 20, ST77XX_BLACK);
   g_tft.setTextSize(2);
@@ -463,8 +579,9 @@ static void draw_static(void) {
   g_tft.setTextColor(0x8410);
   g_tft.setCursor(4, 212);
   g_tft.print("A/B page "); g_tft.print(g_page + 1); g_tft.print("/"); g_tft.print(PAGE_COUNT);
-  for (uint8_t r = 0; r < PAGE_SIZE; ++r) draw_page_row(r);
-  g_page_dirty = false; g_dirty = false; g_status_dirty = false; g_page_row = 0;
+  uint8_t rows = g_page_rows[g_page];
+  for (uint8_t r = 0; r < rows; ++r) draw_page_row(r);
+  g_page_dirty = false; g_dirty = false; g_status_dirty = false; g_page_row = 0; g_page_clear = false;
 }
 /* Update the BLE status line only. */
 static void draw_status(void) {
@@ -476,7 +593,8 @@ static void draw_status(void) {
 }
 /* Draw one changed numeric value cell. */
 static void draw_value_row(uint8_t r) {
-  uint8_t idx = (uint8_t)(g_page * PAGE_SIZE + r);
+  if (g_page == 0) return;
+  uint8_t idx = g_page_items[g_page][r];
   if (idx >= PARAM_COUNT) return;
   uint16_t v = g_params[idx].known ? g_params[idx].value : 0xFFFFu;
   if (g_shown_valid[idx] && g_shown[idx] == v) return;
@@ -504,22 +622,31 @@ static void display_service(void) {
   if (g_page_dirty) {
     spis_pause();
     if (g_page_row == 0) {
+      if (g_page_clear) {
+        g_tft.fillRect(0, 40, 240, 166, ST77XX_BLACK);
+        g_page_clear = false;
+      }
       g_tft.setTextSize(1); g_tft.setTextColor(0x8410);
       g_tft.fillRect(0, 208, 240, 16, ST77XX_BLACK);
       g_tft.setCursor(4, 212);
       g_tft.print("A/B page "); g_tft.print(g_page + 1); g_tft.print("/"); g_tft.print(PAGE_COUNT);
     }
-    if (g_page_row < PAGE_SIZE) {
-      uint8_t idx = (uint8_t)(g_page * PAGE_SIZE + g_page_row);
-      if (idx < PARAM_COUNT) { g_shown_valid[idx] = 0; draw_page_row(g_page_row); }
+    uint8_t rows = g_page_rows[g_page];
+    if (g_page_row < rows) {
+      if (g_page == 0) draw_summary_row(g_page_row);
+      else {
+        uint8_t idx = g_page_items[g_page][g_page_row];
+        if (idx < PARAM_COUNT) { g_shown_valid[idx] = 0; draw_page_row(g_page_row); }
+      }
       g_page_row++;
     } else { g_page_row = 0; g_page_dirty = false; }
     spis_resume();
     return;
   }
   if (!g_dirty) return;
-  for (uint8_t r = 0; r < PAGE_SIZE; ++r) {
-    uint8_t idx = (uint8_t)(g_page * PAGE_SIZE + r);
+  if (g_page == 0) { g_dirty = false; return; }
+  for (uint8_t r = 0; r < g_page_rows[g_page]; ++r) {
+    uint8_t idx = g_page_items[g_page][r];
     if (idx >= PARAM_COUNT) continue;
     uint16_t v = g_params[idx].known ? g_params[idx].value : 0xFFFFu;
     if (!g_shown_valid[idx] || g_shown[idx] != v) {
@@ -544,10 +671,26 @@ static void display_init(void) {
 static void desc_service(uint32_t now) {
   if (!g_panel_ready && now > 1000u) g_panel_ready = true;
   if (!g_panel_ready) return;
+  if (g_prio_pending) {
+    if (g_prio_wait) {
+      if (g_unit_got) {
+        g_prio_wait = false; g_unit_got = false; g_prio_pending = false;
+      } else if ((uint32_t)(now - g_prio_last) >= 150u) {
+        g_prio_wait = false; g_unit_got = false;
+        if (g_prio_retry) g_prio_retry--; else g_prio_pending = false;
+      } else return;
+    }
+    if (g_prio_pending) {
+      if (nts1_panel_request_unit_desc(&g_panel, g_unit_type_ids[g_prio_type], g_prio_idx)) {
+        g_prio_wait = true; g_prio_last = now; g_unit_got = false;
+      }
+      return;
+    }
+  }
   if (g_desc_phase >= 2) return;
   if (g_desc_wait) {
     bool got = (g_desc_phase == 0) ? g_unit_got : g_edit_got;
-    if (got || (uint32_t)(now - g_desc_last) >= 30u) {
+    if (got || (uint32_t)(now - g_desc_last) >= 80u) {
       g_desc_wait = false; g_unit_got = false; g_edit_got = false;
       if (g_desc_phase == 0) {
         g_desc_type++;
@@ -570,6 +713,43 @@ static void desc_service(uint32_t now) {
   if (g_desc_phase == 0) ok = nts1_panel_request_unit_desc(&g_panel, g_unit_type_ids[g_desc_type], g_desc_idx);
   else ok = nts1_panel_request_edit_param_desc_for(&g_panel, g_unit_type_ids[g_desc_type], g_desc_idx);
   if (ok) { g_desc_wait = true; g_unit_got = false; g_edit_got = false; g_desc_last = now; }
+}
+
+static void seq_advance(uint32_t now) {
+  uint32_t interval = 60000u / (uint32_t)seq_bpm / 4u;
+  if (interval < 10u) interval = 10u;
+  if (seq_note_active && (int32_t)(now - seq_off_ms) >= 0) {
+    seq_note_active = false;
+    (void)nts1_panel_note_off(&g_panel, seq_active_note);
+  }
+  uint8_t step = seq_pos;
+  for (uint8_t p = 0; p < PARAM_COUNT; p++) {
+    uint16_t v = seq_motion[p][step];
+    if (v == SEQ_MOTION_OFF) continue;
+    if (p >= 20u && !g_param_edit_ok[p]) continue;
+    if (v > 1023u) v = 1023u;
+    g_params[p].value = v; g_params[p].known = true; g_dirty = true;
+    (void)nts1_panel_param_change(&g_panel, g_params[p].id, g_params[p].sub, v);
+  }
+  if (seq_gate[step] && seq_note[step] != 0u) {
+    uint8_t n = seq_note[step], vel = seq_vel[step];
+    if (vel == 0u) vel = 100u;
+    seq_note_active = true; seq_active_note = n;
+    seq_off_ms = now + (seq_ext_clock ? 50u : interval / 2u);
+    (void)nts1_panel_note_on(&g_panel, n, vel);
+  }
+  seq_pos++;
+  if (seq_pos >= seq_len) seq_pos = 0;
+  seq_next_ms = now + interval;
+}
+static void seq_service(uint32_t now) {
+  if (seq_running && !seq_ext_clock && (int32_t)(now - seq_next_ms) >= 0) {
+    seq_advance(now);
+  }
+  if (seq_note_active && (int32_t)(now - seq_off_ms) >= 0) {
+    seq_note_active = false;
+    (void)nts1_panel_note_off(&g_panel, seq_active_note);
+  }
 }
 
 static void ble_init(void) {
@@ -595,6 +775,9 @@ void setup() {
   pinMode(BUTTON_B, INPUT_PULLUP);
   display_init();
   for (uint8_t i = 0; i < UNIT_TYPE_COUNT; i++) g_last_type[i] = 0xFF;
+  g_note_stack_n = 0; g_held_count = 0;
+  memset(seq_note, 0, sizeof(seq_note)); memset(seq_gate, 0, sizeof(seq_gate));
+  for (uint8_t p = 0; p < PARAM_COUNT; p++) for (uint8_t i = 0; i < SEQ_MAX_STEPS; i++) seq_motion[p][i] = SEQ_MOTION_OFF;
   nts1_panel_init(&g_panel, &HANDLERS, nullptr);
   spis_init();
   ble_init();
@@ -610,17 +793,19 @@ void loop() {
   for (uint8_t i = 0; i < 128; ++i) {
     if (g_pending_on[i]) {
       uint8_t vel = g_pending_on[i]; g_pending_on[i] = 0;
+      bool found = false;
+      for (uint8_t j = 0; j < g_note_stack_n; j++) if (g_note_stack[j] == i) found = true;
+      if (found) { note_stack_remove(i); (void)nts1_panel_note_off(&g_panel, i); }
+      if (g_note_stack_n < 128u) { g_note_stack[g_note_stack_n++] = i; g_held_count++; }
       (void)nts1_panel_note_on(&g_panel, i, vel);
     }
     if (g_off_due[i] && (int32_t)(now - g_off_due[i]) >= 0) {
-      g_off_due[i] = 0;
-      if (g_held_until[i]) { g_held_until[i] = 0; if (g_held_count) g_held_count--; }
-      (void)nts1_panel_note_off(&g_panel, i);
+      release_panel_note(i);
     } else if (g_held_until[i] && !g_off_due[i] && (int32_t)(now - g_held_until[i]) >= 0) {
-      g_held_until[i] = 0; if (g_held_count) g_held_count--;
-      (void)nts1_panel_note_off(&g_panel, i);
+      release_panel_note(i);
     }
   }
+  seq_service(now);
   spis_service();
   if (!g_active) spis_resume();
   nts1_panel_poll(&g_panel);
@@ -628,8 +813,8 @@ void loop() {
 
   static bool a_down, b_down;
   bool a = digitalRead(BUTTON_A) == LOW, b = digitalRead(BUTTON_B) == LOW;
-  if (a && !a_down) { g_page = (g_page + PAGE_COUNT - 1) % PAGE_COUNT; g_page_dirty = true; g_page_row = 0; g_dirty = true; }
-  if (b && !b_down) { g_page = (g_page + 1) % PAGE_COUNT; g_page_dirty = true; g_page_row = 0; g_dirty = true; }
+  if (a && !a_down) { g_page = (g_page + PAGE_COUNT - 1) % PAGE_COUNT; g_page_dirty = true; g_page_row = 0; g_page_clear = true; g_dirty = true; }
+  if (b && !b_down) { g_page = (g_page + 1) % PAGE_COUNT; g_page_dirty = true; g_page_row = 0; g_page_clear = true; g_dirty = true; }
   a_down = a; b_down = b;
 
   static uint32_t last_type_req = 0;

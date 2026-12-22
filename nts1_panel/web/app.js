@@ -17,6 +17,13 @@ const CMD = {
     UNIT_ACK: 0x44,
     GET_DESCS: 0x05,
     DESCS: 0x45,
+    SEQ_PLAY: 0x10,
+    SEQ_BPM: 0x11,
+    SEQ_LEN: 0x12,
+    SEQ_STEP: 0x13,
+    SEQ_MOTION: 0x14,
+    SEQ_CLEAR: 0x15,
+    SEQ_CLOCK: 0x16,
 };
 
 const PARAM_NAMES = [
@@ -108,7 +115,7 @@ function applyUnitDescriptor(kind, a, b, c, name) {
     }
 }
 const KNOB_GROUPS = [
-    ['knobs-osc',    [20, 21, 22, 23, 24, 25]],
+    ['knobs-osc',    [20, 21, 22, 23, 24, 25, 0, 1, 2, 3]],
     ['knobs-filter', [4, 5, 6, 7]],
     ['knobs-ampeg',  [8, 9, 10, 11]],
     ['knobs-mod',    [12, 13]],
@@ -330,6 +337,7 @@ async function connectBluetooth() {
                 stopPolling();
                 descFetching = false; stopDescriptorTimer();
                 setConnection(false, 'Disconnected');
+                if (seqPlaying) { seqPlaying = false; $('seqPlay').textContent = 'Play'; }
                 addLog('Bluetooth disconnected.', 'err');
             }
         });
@@ -614,6 +622,114 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('blur', releaseHeldNotes);
 window.addEventListener('pagehide', releaseHeldNotes);
 
+/* -------------------------------------------------------------- sequencer */
+
+const seqNote = new Array(64).fill(0);
+const seqVel = new Array(64).fill(0);
+const seqGate = new Array(64).fill(0);
+const seqMotion = Array.from({ length: 64 }, () => new Array(64).fill(-1));
+const seqStepEls = [];
+let seqPlaying = false;
+let seqParamIndex = 0;
+
+function seqBpmValue() { return Math.max(30, Math.min(300, Number($('seqBpm').value) || 120)); }
+function seqLenValue() { return Math.max(1, Math.min(64, Number($('seqLen').value) || 16)); }
+
+function makeSequencer() {
+    const grid = $('seqGrid');
+    grid.innerHTML = '';
+    for (let i = 0; i < 64; i++) {
+        const b = document.createElement('button');
+        b.className = 'seq-step';
+        b.textContent = String(i + 1);
+        b.addEventListener('click', () => toggleSeqStep(i));
+        grid.appendChild(b);
+        seqStepEls.push(b);
+    }
+    const param = $('seqParam');
+    param.innerHTML = '';
+    PARAM_NAMES.forEach((name, i) => param.add(new Option(name || ('EDIT ' + (i - 19)), String(i))));
+    param.addEventListener('change', () => { seqParamIndex = Number(param.value); renderMotionLane(); });
+    renderMotionLane();
+    $('seqPlay').addEventListener('click', toggleSeqPlay);
+    $('seqBpm').addEventListener('change', () => sendSysEx(CMD.SEQ_BPM, [seqBpmValue() & 0x7F, (seqBpmValue() >> 7) & 0x7F]));
+    $('seqLen').addEventListener('change', () => { updateSeqLengthView(); sendSysEx(CMD.SEQ_LEN, [seqLenValue()]); });
+    $('seqClear').addEventListener('click', clearSequencer);
+    $('seqLaneClear').addEventListener('click', clearMotionLane);
+    $('seqClock').addEventListener('change', () => {
+        const ext = Number($('seqClock').value) === 1;
+        $('seqBpm').disabled = ext;
+        sendSysEx(CMD.SEQ_CLOCK, [ext ? 1 : 0]);
+    });
+    updateSeqLengthView();
+}
+
+function updateSeqLengthView() {
+    const len = seqLenValue();
+    seqStepEls.forEach((el, i) => { el.style.opacity = i < len ? '1' : '0.35'; });
+}
+
+function toggleSeqStep(i) {
+    if (i >= seqLenValue()) return;
+    const note = Math.max(1, Math.min(127, Number($('seqNote').value) || 60));
+    const vel = Math.max(1, Math.min(127, Number($('seqVel').value) || 100));
+    seqGate[i] = seqGate[i] ? 0 : 1;
+    if (seqGate[i]) { seqNote[i] = note; seqVel[i] = vel; }
+    seqStepEls[i].classList.toggle('active', !!seqGate[i]);
+    sendSysEx(CMD.SEQ_STEP, [i, seqGate[i] ? seqNote[i] : 0, seqVel[i], seqGate[i]]);
+}
+
+function toggleSeqPlay() {
+    seqPlaying = !seqPlaying;
+    $('seqPlay').textContent = seqPlaying ? 'Stop' : 'Play';
+    sendSysEx(CMD.SEQ_PLAY, [seqPlaying ? 1 : 0]);
+}
+
+function clearSequencer() {
+    for (let i = 0; i < 64; i++) {
+        seqGate[i] = 0; seqNote[i] = 0; seqVel[i] = 0;
+        seqStepEls[i].classList.remove('active');
+        for (let p = 0; p < seqMotion.length; p++) seqMotion[p][i] = -1;
+    }
+    renderMotionLane();
+    sendSysEx(CMD.SEQ_CLEAR, []);
+}
+
+function sendSeqMotion(step, value) {
+    const v = value < 0 ? 0x3FFF : value;
+    sendSysEx(CMD.SEQ_MOTION, [step, seqParamIndex, v & 0x7F, (v >> 7) & 0x7F]);
+}
+
+function renderMotionLane() {
+    const host = $('seqMotion');
+    host.innerHTML = '';
+    for (let i = 0; i < 64; i++) {
+        const cell = document.createElement('div');
+        cell.className = 'seq-motion-cell';
+        const input = document.createElement('input');
+        input.type = 'range'; input.min = '-1'; input.max = '1023'; input.step = '1';
+        input.value = String(seqMotion[seqParamIndex][i]);
+        const label = document.createElement('span');
+        label.textContent = seqMotion[seqParamIndex][i] < 0 ? '-' : String(seqMotion[seqParamIndex][i]);
+        input.addEventListener('input', () => {
+            const v = Number(input.value);
+            seqMotion[seqParamIndex][i] = v;
+            label.textContent = v < 0 ? '-' : String(v);
+            sendSeqMotion(i, v);
+        });
+        cell.append(input, label);
+        host.appendChild(cell);
+    }
+}
+
+function clearMotionLane() {
+    for (let i = 0; i < 64; i++) {
+        seqMotion[seqParamIndex][i] = -1;
+        sendSeqMotion(i, -1);
+    }
+    renderMotionLane();
+}
+
 /* ---------------------------------------------------------------- startup */
 
 connectBtn.addEventListener('click', connect);
@@ -626,6 +742,7 @@ portSelect.addEventListener('change', () => {
 makeKnobs();
 makeUnits();
 makePiano();
+makeSequencer();
 refreshPorts();
 
 if (!window.isSecureContext) {
