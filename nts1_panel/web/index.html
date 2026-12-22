@@ -9,10 +9,13 @@
     <title>NTS-1 CLUE Web</title>
     <meta name="theme-color" content="#CF1A37">
     <meta name="description" content="NTS-1 CLUE web control over BLE MIDI and SysEx">
-    <link rel="stylesheet" href="style.css?v=30">
+    <link rel="stylesheet" href="style.css?v=36">
 </head>
 <body>
     <div class="top-banner">
+        <button class="hamburger-button" id="menu-btn" type="button"
+                aria-controls="menu" aria-expanded="false"
+                aria-label="Open the navigation" title="Open the navigation">☰</button>
         <div class="banner-title">NTS-1 CLUE</div>
         <div class="connection-indicator" id="connection">
             <span class="indicator-dot"></span>
@@ -21,6 +24,7 @@
     </div>
 
     <div class="container">
+        <div class="scene active" id="scene-config">
         <section class="section" id="connect-section">
             <div class="section-title">Connection</div>
             <div class="unit-row">
@@ -31,7 +35,9 @@
                 <button class="octave-btn" id="pingBtn">Ping</button>
             </div>
         </section>
+        </div>
 
+        <div class="scene" id="scene-main">
         <div id="segments">
             <section class="section param-section" id="seg-osc">
                 <div class="section-title">OSC</div>
@@ -86,6 +92,9 @@
             </div>
         </section>
 
+        </div>
+
+        <div class="scene" id="scene-sequencer">
         <section class="section param-section" id="seq-section">
             <div class="section-title">Sequencer</div>
             <div class="seq-controls">
@@ -104,15 +113,29 @@
             </div>
             <div id="seqMotionList" class="seq-motion-list"><div class="seq-motion-empty">No motion recorded</div></div>
         </section>
+        </div>
 
+        <div class="scene" id="scene-debug">
         <section class="section" id="log-section">
             <div class="section-title">Log</div>
             <div id="log" class="log-box"><div>No messages</div></div>
         </section>
+        </div>
     </div>
+
+    <div class="menu-overlay" id="menu-overlay"></div>
+    <nav class="menu-panel" id="menu" aria-label="Views" aria-hidden="true" inert>
+        <button class="menu-close" id="menu-close" type="button" aria-label="Close the navigation">×</button>
+        <div class="menu-items">
+            <button class="nav-item active" data-scene="config" type="button">Config</button>
+            <button class="nav-item" data-scene="main" type="button">Main</button>
+            <button class="nav-item" data-scene="sequencer" type="button">Sequencer</button>
+            <button class="nav-item" data-scene="debug" type="button">Debug</button>
+        </div>
+    </nav>
 
     <script src="vendor/pad-knob.js"></script>
     <script src="vendor/piano-keyboard.js"></script>
-    <script type="module" src="app.js?v=30"></script>
+    <script type="module" src="app.js?v=36"></script>
 </body>
 </html>

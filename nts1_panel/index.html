@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
+    <title>NTS-1 CLUE Web</title>
+    <meta name="theme-color" content="#CF1A37">
+    <meta name="description" content="NTS-1 CLUE web control over BLE MIDI and SysEx">
+    <link rel="stylesheet" href="style.css?v=36">
+</head>
+<body>
+    <div class="top-banner">
+        <button class="hamburger-button" id="menu-btn" type="button"
+                aria-controls="menu" aria-expanded="false"
+                aria-label="Open the navigation" title="Open the navigation">☰</button>
+        <div class="banner-title">NTS-1 CLUE</div>
+        <div class="connection-indicator" id="connection">
+            <span class="indicator-dot"></span>
+            <span class="indicator-text" id="connectionText">Disconnected</span>
+        </div>
+    </div>
+
+    <div class="container">
+        <div class="scene active" id="scene-config">
+        <section class="section" id="connect-section">
+            <div class="section-title">Connection</div>
+            <div class="unit-row">
+                <label for="portSelect">MIDI port</label>
+                <select id="portSelect"></select>
+                <button class="octave-btn" id="connectBtn">Connect MIDI</button>
+                <button class="octave-btn" id="btBtn">Connect Bluetooth</button>
+                <button class="octave-btn" id="pingBtn">Ping</button>
+            </div>
+        </section>
+        </div>
+
+        <div class="scene" id="scene-main">
+        <div id="segments">
+            <section class="section param-section" id="seg-osc">
+                <div class="section-title">OSC</div>
+                <div id="unit-0"></div>
+                <div class="knob-grid" id="knobs-osc"></div>
+            </section>
+            <section class="section param-section" id="seg-osc-common">
+                <div class="section-title">OSC COMMON</div>
+                <div class="knob-grid" id="knobs-osc-common"></div>
+            </section>
+            <section class="section param-section" id="seg-filter">
+                <div class="section-title">FILTER</div>
+                <div id="unit-2"></div>
+                <div class="knob-grid" id="knobs-filter"></div>
+            </section>
+            <section class="section param-section" id="seg-ampeg">
+                <div class="section-title">AMPEG</div>
+                <div id="unit-1"></div>
+                <div class="knob-grid" id="knobs-ampeg"></div>
+            </section>
+            <section class="section param-section" id="seg-mod">
+                <div class="section-title">MOD</div>
+                <div id="unit-3"></div>
+                <div class="knob-grid" id="knobs-mod"></div>
+            </section>
+            <section class="section param-section" id="seg-delay">
+                <div class="section-title">DELAY</div>
+                <div id="unit-4"></div>
+                <div class="knob-grid" id="knobs-delay"></div>
+            </section>
+            <section class="section param-section" id="seg-reverb">
+                <div class="section-title">REVERB</div>
+                <div id="unit-5"></div>
+                <div class="knob-grid" id="knobs-reverb"></div>
+            </section>
+        </div>
+
+        <section class="section" id="keyboard-section">
+            <div class="section-title">
+                <span>Keyboard</span>
+                <button class="icon-btn" id="keyboardFullscreen" title="Toggle Fullscreen">⛶</button>
+            </div>
+            <div class="keyboard-controls">
+                <div class="octave-controls">
+                    <button class="octave-btn" id="octaveDown">-</button>
+                    <span id="octaveLabel">C3 - B4</span>
+                    <button class="octave-btn" id="octaveUp">+</button>
+                </div>
+            </div>
+            <div class="keyboard-container visible">
+                <div class="piano-keyboard" id="piano"></div>
+            </div>
+        </section>
+
+        </div>
+
+        <div class="scene" id="scene-sequencer">
+        <section class="section param-section" id="seq-section">
+            <div class="section-title">Sequencer</div>
+            <div class="seq-controls">
+                <button class="octave-btn" id="seqPlay">Play</button>
+                <button class="octave-btn" id="seqRec">Rec motion</button>
+                <label>BPM <input id="seqBpm" type="number" min="30" max="300" value="120"></label>
+                <label>Note <input id="seqNote" type="number" min="1" max="127" value="60"></label>
+                <label>Vel <input id="seqVel" type="number" min="1" max="127" value="100"></label>
+                <label>Clock <select id="seqClock"><option value="0">Internal</option><option value="1">External</option></select></label>
+                <button class="octave-btn" id="seqClear">Clear</button>
+            </div>
+            <div id="seqGrid" class="seq-grid"></div>
+            <div class="seq-motion-controls">
+                <span>Motion</span>
+                <button class="octave-btn" id="seqMotionClear">Clear motion</button>
+            </div>
+            <div id="seqMotionList" class="seq-motion-list"><div class="seq-motion-empty">No motion recorded</div></div>
+        </section>
+        </div>
+
+        <div class="scene" id="scene-debug">
+        <section class="section" id="log-section">
+            <div class="section-title">Log</div>
+            <div id="log" class="log-box"><div>No messages</div></div>
+        </section>
+        </div>
+    </div>
+
+    <div class="menu-overlay" id="menu-overlay"></div>
+    <nav class="menu-panel" id="menu" aria-label="Views" aria-hidden="true" inert>
+        <button class="menu-close" id="menu-close" type="button" aria-label="Close the navigation">×</button>
+        <div class="menu-items">
+            <button class="nav-item active" data-scene="config" type="button">Config</button>
+            <button class="nav-item" data-scene="main" type="button">Main</button>
+            <button class="nav-item" data-scene="sequencer" type="button">Sequencer</button>
+            <button class="nav-item" data-scene="debug" type="button">Debug</button>
+        </div>
+    </nav>
+
+    <script src="vendor/pad-knob.js"></script>
+    <script src="vendor/piano-keyboard.js"></script>
+    <script type="module" src="app.js?v=36"></script>
+</body>
+</html>

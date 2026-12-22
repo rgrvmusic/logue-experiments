@@ -1,48 +1,49 @@
-NTS-1 panel example
-==================
+NTS-1 CLUE web control
+======================
 
-Adafruit CLUE controller for the NTS-1 custom panel interface and BLE MIDI.
+Small Web MIDI page for the Adafruit CLUE panel test. It uses the same
+Regroove visual style as the RePICO web interface.
 
-## Wiring
+Run
+---
 
-NTS-1 main board connectors: CN1A (power, handshake) and CN2A (SPI).
-Pin 1 and pin 7 on both connectors are GND. Logic level is 3.3 V.
+```sh
+cd ~/Projects/gbraad-music/logue-experiments/nts1_panel/web
+python3 -m http.server 8000
+```
 
-| CLUE pad | nRF pin | NTS-1 connector | Pin | Signal |
-|---|---:|---|---:|---|
-| P13 | P0.08 | CN2A | 2 | CK_PNL, SPI clock from NTS-1 |
-| P15 | P0.26 | CN2A | 3 | RX_PNL, MOSI to NTS-1 |
-| P14 | P0.06 | CN2A | 4 | TX_PNL, MISO from NTS-1 |
-| P12 | P0.31 | CN1A | 5 | PANEL_ACK, panel ready output |
-| P9 | P0.27 | CN1A | 6 | Presence pull-up, driven high by firmware |
-| GND | - | CN1A, CN2A | 1, 7 | Common ground |
+Open <http://localhost:8000> in Chrome or Chromium. Web MIDI needs a secure
+context: http://localhost or https. A plain http:// LAN address will not work.
+For a phone or another computer, serve the page over HTTPS or add the origin
+in chrome://flags/#unsafely-treat-insecure-origin-as-secure. Allow SysEx
+permission when the browser asks.
 
-Local jumper on the CLUE:
+On desktop, connect the CLUE over BLE MIDI so the OS exposes the `NTS1-CLUE`
+MIDI port. Select that port and press Connect MIDI.
 
-| Pad | Signal |
-|---|---|
-| P3 (P0.28) | CSN drive output |
-| P2 (P0.03) | SPIS CSN input |
+On a phone, Web MIDI does not scan BLE MIDI. Use the Connect Bluetooth
+button. Use Chrome on Android over HTTPS and press Connect Bluetooth. iOS Safari has no Web Bluetooth and cannot use this
+fallback. The page then:
 
-Connect P3 to P2. The NTS-1 has no chip select; the firmware generates CSN edges
-locally for the nRF52840 SPIS peripheral.
+- Reads the ten NTS-1 parameter values and six unit types over SysEx.
+- Turns the parameter knobs into NTS-1 parameter changes.
+- Changes OSC, AMPEG, FILT, MOD, DEL and REV unit types with the `-` and `+`
+  buttons.
+- Plays notes from the on-screen keyboard.
 
-The CLUE is powered from USB. Use a common ground. Do not short the CLUE 3.3 V
-rail to CN1A pin 2. No external pull resistors are required. The onboard CLUE
-TFT is used directly.
+SysEx protocol
+--------------
 
-SPI settings: slave, mode 3, LSB first, 8 bit, about 1 MHz.
+Header: `F0 7D 01`, then command, then data, then `F7`. All data bytes are
+7-bit. Values are little-endian 7-bit pairs: low 7 bits, then high 7 bits.
 
-## Contents
+| Command | Direction | Data | Meaning |
+|---|---|---|---|
+| `01` | web to CLUE | none | Ping. Reply `41` plus `NTS1CLUE`. |
+| `02` | web to CLUE | none | Read all values. |
+| `03` | web to CLUE | `idx lo hi` | Set tracked parameter 0 to 9. Reply `43 idx`. |
+| `04` | web to CLUE | `unit type` | Set unit type 0 to 5 to an index. Reply `44 unit type`. |
+| `42` | CLUE to web | `panelId count (lo hi)...` | Ten parameter values, then six unit types. |
 
-- [clue/](clue/clue.ino): Adafruit CLUE Arduino firmware.
-- [web/](web/README.md): browser control page with Web MIDI, Web Bluetooth and SysEx.
-
-## Firmware loop
-
-1. Read BLE MIDI bytes and send notes to the NTS-1 panel queue.
-2. Service panel SPIS and process received panel values.
-3. Poll NTS-1 parameters.
-4. Update one display cell only when MIDI and notes are idle.
-
-Display drawing pauses SPIS around each update so panel frames stay aligned.
+The CLUE translates these commands into the NTS-1 panel protocol. Note on and
+note off are sent as normal MIDI messages over the same BLE MIDI connection.

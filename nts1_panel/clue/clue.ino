@@ -33,7 +33,8 @@
 /* CLUE buttons and displayed parameter pages. */
 #define BUTTON_A 5
 #define BUTTON_B 11
-#define PARAM_COUNT 48u
+#define PARAM_COUNT 51u
+#define READ_PARAM_COUNT 48u
 #define UNIT_COUNT 6u
 #define PAGE_SIZE 5u
 #define PAGE_COUNT 16u
@@ -49,7 +50,7 @@ static Param g_params[PARAM_COUNT] = {
   {"OSC LFO RATE", NTS1_PARAM_OSC_LFO_RATE, 0x0F, 0, false},
   {"OSC LFO DEPTH", NTS1_PARAM_OSC_LFO_DEPTH, 0x0F, 0, false},
   {"FILT CUTOFF", NTS1_PARAM_FILT_CUTOFF, 0x0F, 0, false},
-  {"FILT PEAK", NTS1_PARAM_FILT_PEAK, 0x0F, 0, false},
+  {"FILT RESO", NTS1_PARAM_FILT_PEAK, 0x0F, 0, false},
   {"FILT LFO RATE", NTS1_PARAM_FILT_LFO_RATE, 0x0F, 0, false},
   {"FILT LFO DEPTH", NTS1_PARAM_FILT_LFO_DEPTH, 0x0F, 0, false},
   {"AMP ATTACK", NTS1_PARAM_AMPEG_ATTACK, 0x0F, 0, false},
@@ -92,6 +93,9 @@ static Param g_params[PARAM_COUNT] = {
   {"EDIT 8", 32, 7, 0, false},
   {"EDIT 9", 32, 8, 0, false},
   {"EDIT 10", 32, 9, 0, false},
+  {"EDIT 8", NTS1_PARAM_OSC_EDIT, 7, 0, false},
+  {"EDIT 9", NTS1_PARAM_OSC_EDIT, 8, 0, false},
+  {"EDIT 10", NTS1_PARAM_OSC_EDIT, 9, 0, false},
 };
 static Param g_units[UNIT_COUNT] = {
   {"OSC TYPE", NTS1_PARAM_OSC_TYPE, 0x0F, 0, false},
@@ -139,6 +143,7 @@ static bool g_status_dirty = true;
 #define UNIT_TYPE_COUNT 6
 #define MAX_UNITS 24
 #define EDIT_PARAM_COUNT 7
+#define OSC_EDIT_COUNT 10u
 #define OSC_EDIT_BASE 20u
 #define MOD_EDIT_BASE 27u
 #define DEL_EDIT_BASE 34u
@@ -161,8 +166,10 @@ static uint8_t g_unit_counts[UNIT_TYPE_COUNT];
 static uint8_t g_unit_round;
 static bool g_unit_wait;
 static uint32_t g_unit_t;
-static uint8_t g_edit_req, g_edit_seen, g_edit_round;
-static uint8_t g_edit_i, g_edit_failed, g_edit_try;
+static uint8_t g_edit_req, g_edit_round;
+static uint16_t g_edit_seen;
+static uint8_t g_edit_i, g_edit_try;
+static uint16_t g_edit_failed;
 static bool g_edit_wait, g_edit_dirty;
 static uint32_t g_edit_t;
 static uint8_t g_prio_type, g_prio_idx, g_prio_retry;
@@ -176,22 +183,82 @@ static uint32_t g_detect_t;
 static void clean_name(char *dst, const char *src, size_t cap);
 static void start_edit_scan(void);
 static void refresh_fx_edit_slots(void);
+static void refresh_osc_slots(void);
+static uint8_t osc_edit_slot(uint8_t i);
 static const char *lcd_unit_name(uint8_t module) {
   if (!g_units[module].known) return "";
   uint8_t v = (uint8_t)g_units[module].value;
   if (v >= MAX_UNITS || !g_unit_name_ok[module][v]) return "";
   return g_unit_names[module][v];
 }
+static const UnitParamNames *unit_meta(uint8_t module, const UnitParamNames *table, size_t n) {
+  if (!g_units[module].known) return nullptr;
+  uint16_t v = g_units[module].value;
+  if (v >= MAX_UNITS) return nullptr;
+  return unit_param_lookup(table, n, lcd_unit_name(module), g_unit_param_count[module][v]);
+}
 static const char *fx_param_name(uint8_t module, uint8_t param, uint8_t *count) {
-  const char *un = lcd_unit_name(module);
-  for (size_t i = 0; i < UNIT_PARAM_NAMES_COUNT; i++) {
-    if (strcmp(g_unit_params[i].unit, un) == 0) {
-      if (count) *count = g_unit_params[i].count;
-      return param < g_unit_params[i].count ? g_unit_params[i].names[param] : nullptr;
+  const UnitParamNames *u = unit_meta(module, g_unit_params, UNIT_PARAM_NAMES_COUNT);
+  if (!u) {
+    const char *un = lcd_unit_name(module);
+    for (size_t i = 0; i < UNIT_PARAM_NAMES_COUNT; i++) {
+      if (strcmp(g_unit_params[i].unit, un) == 0) { u = &g_unit_params[i]; break; }
     }
   }
-  if (count) *count = 0;
+  if (!u) {
+    if (count) *count = 0;
+    return nullptr;
+  }
+  if (count) *count = u->count;
+  return param < u->count ? u->names[param] : nullptr;
+}
+static const UnitParamNames *osc_meta(void) {
+  return unit_meta(0u, g_osc_params, OSC_PARAM_NAMES_COUNT);
+}
+static const char *osc_param_name(uint8_t param) {
+  const UnitParamNames *u = osc_meta();
+  if (u && param < u->count && u->names[param] && u->names[param][0]) return u->names[param];
   return nullptr;
+}
+static const char *osc_edit_name(uint8_t sub) {
+  const char *n = osc_param_name((uint8_t)(sub + 2u));
+  if (n) return n;
+  uint8_t slot = osc_edit_slot(sub);
+  return g_param_edit_ok[slot] ? g_params[slot].name : nullptr;
+}
+static uint8_t osc_param_count(void) {
+  const UnitParamNames *u = osc_meta();
+  if (u) return u->count;
+  uint8_t last = 0;
+  for (uint8_t i = 0; i < OSC_EDIT_COUNT; i++) if (g_param_edit_ok[osc_edit_slot(i)]) last = (uint8_t)(i + 1u);
+  return (uint8_t)(2u + last);
+}
+static void refresh_osc_slots(void) {
+  const UnitParamNames *u = osc_meta();
+  bool on = g_units[0].known && g_units[0].value != 0 && strcmp(lcd_unit_name(0), "OFF") != 0;
+  if (on && u) {
+    for (uint8_t p = 0; p < 2u; p++) {
+      if (p < u->count && u->names[p] && u->names[p][0]) {
+        snprintf(g_params[p].name, sizeof(g_params[p].name), "%s", u->names[p]);
+        g_param_edit_ok[p] = 1;
+      } else {
+        g_param_edit_ok[p] = 0;
+      }
+    }
+    for (uint8_t i = 0; i < OSC_EDIT_COUNT; i++) {
+      uint8_t sl = osc_edit_slot(i);
+      if ((uint8_t)(i + 2u) < u->count && u->names[i + 2u] && u->names[i + 2u][0]) {
+        snprintf(g_params[sl].name, sizeof(g_params[sl].name), "%s", u->names[i + 2u]);
+        g_param_edit_ok[sl] = 1;
+      } else if (i + 2u >= u->count) {
+        g_param_edit_ok[sl] = 0;
+      }
+    }
+  } else {
+    g_param_edit_ok[0] = 0; g_param_edit_ok[1] = 0;
+  }
+  refresh_fx_edit_slots();
+  lcd_rebuild_pages();
 }
 static uint8_t eg_param_count(void) {
   const char *un = lcd_unit_name(1);
@@ -211,6 +278,8 @@ static const char *eg_param_label(uint8_t i) {
   return g_params[8 + (i & 3)].name;
 }
 static uint8_t fx_param_count(uint8_t module) {
+  if (!g_units[module].known || g_units[module].value == 0) return 0;
+  if (strcmp(lcd_unit_name(module), "OFF") == 0) return 0;
   uint8_t count = 0;
   (void)fx_param_name(module, 0, &count);
   if (count == 0) count = module == 3 ? 2 : 3;
@@ -227,6 +296,17 @@ static const char *fx_slot_label(uint8_t module, uint8_t param) {
   return g_params[fx_slot(module, param)].name;
 }
 static const char *lcd_label(uint8_t idx) {
+  if (idx < 2u) { const char *n = osc_param_name(idx); if (n) return n; }
+  if (idx >= OSC_EDIT_BASE && idx < OSC_EDIT_BASE + EDIT_PARAM_COUNT) {
+    uint8_t sub = (uint8_t)(idx - OSC_EDIT_BASE);
+    const char *n = osc_edit_name(sub);
+    if (n) return n;
+  }
+  if ((idx == 48u || idx == 49u || idx == 50u)) {
+    uint8_t sub = (uint8_t)(EDIT_PARAM_COUNT + (idx - 48u));
+    const char *n = osc_edit_name(sub);
+    if (n) return n;
+  }
   if (idx >= 8 && idx <= 11) return eg_param_label((uint8_t)(idx - 8));
   if (idx == 12 || idx == 13 || (idx >= 27 && idx <= 33)) {
     uint8_t p = idx <= 13 ? (uint8_t)(idx - 12) : (uint8_t)(idx - 25);
@@ -264,18 +344,18 @@ static void lcd_rebuild_pages(void) {
     g_lcd_pages++;
   }
   uint8_t items[5];
-  uint8_t edit_count = 0;
-  for (uint8_t i = 0; i < 7u; i++) if (g_param_edit_ok[20u + i]) edit_count++;
-  if (edit_count) {
+  bool osc_on = g_units[0].known && g_units[0].value != 0 && strcmp(lcd_unit_name(0), "OFF") != 0;
+  if (osc_on) {
+    uint8_t total = osc_param_count();
     uint8_t n = 0;
-    for (uint8_t i = 0; i < 7u; i++) {
-      if (!g_param_edit_ok[20u + i]) continue;
-      items[n++] = (uint8_t)(20u + i);
+    for (uint8_t p = 0; p < total; p++) {
+      uint8_t sl = p < 2u ? p : osc_edit_slot((uint8_t)(p - 2u));
+      items[n++] = sl;
       if (n == 5) { lcd_add_page(items, n); n = 0; }
     }
     if (n) lcd_add_page(items, n);
+    items[0] = 2; items[1] = 3; lcd_add_page(items, 2);
   }
-  items[0]=0; items[1]=1; items[2]=2; items[3]=3; lcd_add_page(items, 4);
   items[0]=4; items[1]=5; items[2]=6; items[3]=7; lcd_add_page(items, 4);
   uint8_t egc = eg_param_count();
   if (egc) { items[0]=8; items[1]=9; items[2]=10; items[3]=11; lcd_add_page(items, egc > 4 ? 4 : egc); }
@@ -300,22 +380,23 @@ static void note_unit_type_change(uint8_t ti, uint8_t v) {
   if (ti >= UNIT_TYPE_COUNT || g_last_type[ti] == v) return;
   bool changed = (g_last_type[ti] != 0xFFu);
   g_last_type[ti] = v;
-  g_page_dirty = true; g_page_row = 0;
+  g_page_dirty = true; g_page_row = 0; g_page_clear = true;
   if (v < MAX_UNITS && !g_unit_name_ok[ti][v]) {
     g_prio_type = ti; g_prio_idx = v; g_prio_retry = 2;
     g_prio_pending = true; g_prio_wait = false;
   }
   if (ti == 0u && changed) {
-    for (uint8_t i = 0; i < EDIT_PARAM_COUNT; i++) {
-      g_param_edit_ok[OSC_EDIT_BASE + i] = 0;
-      snprintf(g_params[OSC_EDIT_BASE + i].name, sizeof(g_params[OSC_EDIT_BASE + i].name), "EDIT %u", (unsigned)(i + 1u));
+    for (uint8_t i = 0; i < OSC_EDIT_COUNT; i++) {
+      uint8_t slot = osc_edit_slot(i);
+      g_param_edit_ok[slot] = 0;
+      snprintf(g_params[slot].name, sizeof(g_params[slot].name), "EDIT %u", (unsigned)(i + 1u));
     }
     if (g_desc_phase == 2u) start_edit_scan();
     else if (g_desc_phase == 3u) { g_desc_phase = 2u; start_edit_scan(); }
     else g_edit_dirty = true;
   }
-  if ((ti == 3u || ti == 4u || ti == 5u) && changed) refresh_fx_edit_slots();
-  lcd_rebuild_pages();
+  if (ti == 0u || ti == 3u || ti == 4u || ti == 5u) refresh_osc_slots();
+  else lcd_rebuild_pages();
 }
 static bool g_panel_ready;
 static void panel_reset_scan(bool clear_names) {
@@ -485,7 +566,7 @@ static void presence_low_begin(void) {
     NRF_P0->OUTCLR = (1UL << NRF_DETECT_PIN);
     g_presence_low = true;
   }
-  g_presence_until = millis() + 30u;
+  g_presence_until = millis() + 300u;
 }
 static void presence_service(uint32_t now) {
   if (g_presence_low && (int32_t)(now - g_presence_until) >= 0) {
@@ -503,7 +584,8 @@ static void mk2_select_unit(uint8_t unit, uint8_t target, uint8_t current) {
   int delta = (int)target - (int)current;
   if (delta < -64) delta = -64;
   if (delta > 63) delta = 63;
-  if (delta != 0) panel_enc((int8_t)delta);
+  int8_t step = (delta < 0) ? -1 : 1;
+  for (int i = 0; i < (delta < 0 ? -delta : delta); i++) panel_enc(step);
 }
 static void mk2_set_edit(uint8_t base, uint8_t sub, uint16_t v) {
   uint8_t btn = 0;
@@ -527,7 +609,7 @@ static void mk2_set_edit(uint8_t base, uint8_t sub, uint16_t v) {
 static void send_param(uint8_t id, uint8_t sub, uint16_t v) {
   if (g_panel.variant == NTS1_VARIANT_MK2) {
     uint8_t base = 0xFF;
-    if (id == NTS1_PARAM_OSC_EDIT && sub < EDIT_PARAM_COUNT) base = OSC_EDIT_BASE;
+    if (id == NTS1_PARAM_OSC_EDIT && sub < OSC_EDIT_COUNT) base = OSC_EDIT_BASE;
     else if (id == 22u && sub < 10u) base = MOD_EDIT_BASE;
     else if (id == 27u && sub < 10u) base = DEL_EDIT_BASE;
     else if (id == 32u && sub < 10u) base = REV_EDIT_BASE;
@@ -602,11 +684,23 @@ static void sysex_handle(const uint8_t *d, size_t n) {
     uint8_t r[128];
     size_t k = 0;
     r[k++] = 0xF0; r[k++] = 0x7D; r[k++] = 0x01; r[k++] = 0x42;
-    r[k++] = g_panel.panel_id; r[k++] = PARAM_COUNT + UNIT_COUNT;
-    for (size_t i = 0; i < PARAM_COUNT; ++i) { uint16_t v = g_params[i].known ? g_params[i].value : 0; r[k++] = v & 0x7F; r[k++] = (v >> 7) & 0x7F; }
+    r[k++] = g_panel.panel_id; r[k++] = READ_PARAM_COUNT + UNIT_COUNT;
+    for (size_t i = 0; i < READ_PARAM_COUNT; ++i) { uint16_t v = g_params[i].known ? g_params[i].value : 0; r[k++] = v & 0x7F; r[k++] = (v >> 7) & 0x7F; }
     for (size_t i = 0; i < UNIT_COUNT; ++i) { uint16_t v = g_units[i].known ? g_units[i].value : 0; r[k++] = v & 0x7F; r[k++] = (v >> 7) & 0x7F; }
     r[k++] = 0xF7;
     sysex_send(r, k);
+    if (PARAM_COUNT > READ_PARAM_COUNT) {
+      uint8_t e[32];
+      size_t m = 0;
+      e[m++] = 0xF0; e[m++] = 0x7D; e[m++] = 0x01; e[m++] = 0x46;
+      e[m++] = g_panel.panel_id; e[m++] = PARAM_COUNT - READ_PARAM_COUNT;
+      for (size_t i = READ_PARAM_COUNT; i < PARAM_COUNT; ++i) {
+        uint16_t v = g_params[i].known ? g_params[i].value : 0;
+        e[m++] = v & 0x7F; e[m++] = (v >> 7) & 0x7F;
+      }
+      e[m++] = 0xF7;
+      sysex_send(e, m);
+    }
   } else if (d[2] == 0x03 && n >= 6) {
     uint8_t idx = d[3] & 0x7F;
     uint16_t v = (d[4] & 0x7F) | ((uint16_t)(d[5] & 0x7F) << 7);
@@ -767,8 +861,16 @@ static void update_param(uint8_t id, uint8_t sub, uint16_t v) {
     if (idx >= (int)OSC_EDIT_BASE && v == 0x8000u) v = 0u;
     g_params[idx].value = v; g_params[idx].known = true; g_dirty = true;
   }
-  for (uint8_t i = 0; i < UNIT_COUNT; ++i)
-    if (g_units[i].id == id && g_units[i].sub == sub) { g_units[i].value = v; g_units[i].known = true; }
+  for (uint8_t i = 0; i < UNIT_COUNT; ++i) {
+    if (g_units[i].id == id && g_units[i].sub == sub) {
+      bool changed = !g_units[i].known || g_units[i].value != v;
+      g_units[i].value = v; g_units[i].known = true;
+      if (changed) {
+        uint8_t r[] = {0xF0,0x7D,0x01,0x44,i,(uint8_t)(v & 0x7F),0xF7};
+        sysex_send(r, sizeof(r));
+      }
+    }
+  }
   for (uint8_t t = 0; t < UNIT_TYPE_COUNT; t++) {
     if (id == g_unit_type_ids[t]) note_unit_type_change(t, (uint8_t)v);
   }
@@ -789,9 +891,9 @@ static void cb_ud(void *, const nts1_unit_desc_t *d) {
     clean_name(g_unit_names[type][idx], d->name, DESC_NAME_LEN + 1);
     g_unit_name_ok[type][idx] = 1;
     g_unit_param_count[type][idx] = d->param_count;
-    refresh_fx_edit_slots();
-    lcd_rebuild_pages();
-    g_page_dirty = true; g_page_row = 0;
+    if (type == 0) refresh_osc_slots();
+    else { refresh_fx_edit_slots(); lcd_rebuild_pages(); }
+    g_page_dirty = true; g_page_row = 0; g_page_clear = true;
     if (g_prio_pending && g_prio_wait && type == g_prio_type && idx == (int)g_prio_idx) g_unit_got = true;
   }
 }
@@ -799,14 +901,18 @@ static void cb_ed(void *, const nts1_edit_param_desc_t *d) {
   g_last_panel_rx = millis();
   if (g_detect_state < 3u) return;
   int slot = find_param(d->main_id, d->sub_id);
-  if (slot < 0 && d->main_id == NTS1_PARAM_OSC_EDIT && d->sub_id < EDIT_PARAM_COUNT) slot = OSC_EDIT_BASE + d->sub_id;
+  if (slot < 0 && d->main_id == NTS1_PARAM_OSC_EDIT && d->sub_id < OSC_EDIT_COUNT) {
+    slot = d->sub_id < EDIT_PARAM_COUNT ? (int)(OSC_EDIT_BASE + d->sub_id) : (int)(PARAM_COUNT - (OSC_EDIT_COUNT - d->sub_id));
+  }
   if (slot >= 0) {
-    clean_name(g_params[slot].name, d->name, sizeof(g_params[slot].name));
-    g_param_edit_ok[slot] = 1;
-    if (slot >= (int)OSC_EDIT_BASE && slot < (int)(OSC_EDIT_BASE + EDIT_PARAM_COUNT)) {
-      g_edit_seen |= (uint8_t)(1u << (slot - OSC_EDIT_BASE));
+    if (!(d->main_id == NTS1_PARAM_OSC_EDIT && osc_edit_name(d->sub_id) != nullptr)) {
+      clean_name(g_params[slot].name, d->name, sizeof(g_params[slot].name));
     }
-    g_page_dirty = true; g_page_row = 0;
+    g_param_edit_ok[slot] = 1;
+    if (d->main_id == NTS1_PARAM_OSC_EDIT && d->sub_id < OSC_EDIT_COUNT) {
+      g_edit_seen |= (uint16_t)(1u << d->sub_id);
+    }
+    g_page_dirty = true; g_page_row = 0; g_page_clear = true;
     lcd_rebuild_pages();
   }
 }
@@ -993,7 +1099,7 @@ static void apply_variant(bool mk2) {
   g_units_scanned = false;
   g_desc_phase = 0;
   start_edit_scan();
-  refresh_fx_edit_slots();
+  refresh_osc_slots();
 }
 static void clean_name(char *dst, const char *src, size_t cap) {
   size_t n = 0;
@@ -1032,25 +1138,43 @@ static void start_edit_scan(void) {
   g_edit_wait = false; g_edit_dirty = false;
 }
 static uint8_t edit_expected(void) {
-  uint8_t v = (g_units[0].known && g_units[0].value < MAX_UNITS) ? (uint8_t)g_units[0].value : 0u;
-  uint8_t pc = (v > 0u || g_unit_name_ok[0][v]) ? g_unit_param_count[0][v] : 0u;
-  if (pc == 0u || pc > EDIT_PARAM_COUNT) return EDIT_PARAM_COUNT;
-  return pc;
+  return OSC_EDIT_COUNT;
+}
+static uint8_t osc_edit_slot(uint8_t i) {
+  return i < EDIT_PARAM_COUNT ? (uint8_t)(OSC_EDIT_BASE + i) : (uint8_t)(PARAM_COUNT - (OSC_EDIT_COUNT - i));
 }
 static void refresh_fx_edit_slots(void) {
   static const uint8_t unit_ids[3] = {3, 4, 5};
   static const uint8_t bases[3] = {MOD_EDIT_BASE, DEL_EDIT_BASE, REV_EDIT_BASE};
+  static const uint8_t fixed_first[3] = {12, 14, 17};
+  static const uint8_t fixed_counts[3] = {2, 3, 3};
   for (uint8_t k = 0; k < 3u; k++) {
     uint8_t ti = unit_ids[k], base = bases[k];
+    bool on = g_units[ti].known && g_units[ti].value != 0 && strcmp(lcd_unit_name(ti), "OFF") != 0;
     uint8_t count = 0;
-    if (g_units[ti].known && g_units[ti].value < MAX_UNITS) {
-      uint8_t v = (uint8_t)g_units[ti].value;
-      count = g_unit_param_count[ti][v];
-      if (count > EDIT_PARAM_COUNT) count = EDIT_PARAM_COUNT;
+    const UnitParamNames *meta = on ? unit_meta(ti, g_unit_params, UNIT_PARAM_NAMES_COUNT) : nullptr;
+    if (meta) count = meta->count;
+    else if (on && g_units[ti].known && g_units[ti].value < MAX_UNITS) {
+      count = g_unit_param_count[ti][(uint8_t)g_units[ti].value];
     }
+    uint8_t fc = fixed_counts[k];
+    for (uint8_t i = 0; i < fc; i++) {
+      uint8_t slot = (uint8_t)(fixed_first[k] + i);
+      const char *n = meta && i < meta->count ? meta->names[i] : nullptr;
+      if (on && n && n[0]) {
+        snprintf(g_params[slot].name, sizeof(g_params[slot].name), "%s", n);
+        g_param_edit_ok[slot] = 1;
+      } else {
+        g_param_edit_ok[slot] = on ? 1 : 0;
+      }
+    }
+    uint8_t edits = count > fc ? (uint8_t)(count - fc) : 0u;
+    if (edits > EDIT_PARAM_COUNT) edits = EDIT_PARAM_COUNT;
     for (uint8_t i = 0; i < EDIT_PARAM_COUNT; i++) {
-      if (i < count) {
-        snprintf(g_params[base + i].name, sizeof(g_params[base + i].name), "EDIT %u", (unsigned)(i + 1u));
+      if (on && i < edits) {
+        const char *n = meta ? meta->names[fc + i] : nullptr;
+        if (n && n[0]) snprintf(g_params[base + i].name, sizeof(g_params[base + i].name), "%s", n);
+        else snprintf(g_params[base + i].name, sizeof(g_params[base + i].name), "EDIT %u", (unsigned)(i + 1u));
         g_param_edit_ok[base + i] = 1;
       } else {
         g_param_edit_ok[base + i] = 0;
@@ -1202,11 +1326,11 @@ static void desc_service(uint32_t now) {
   }
   if (g_desc_phase == 2u) {
     uint8_t expect = edit_expected();
-    if (expect == 0u) expect = EDIT_PARAM_COUNT;
-    uint8_t mask = (uint8_t)((1u << expect) - 1u);
+    if (expect == 0u) expect = OSC_EDIT_COUNT;
+    uint16_t mask = (uint16_t)((1u << expect) - 1u);
     if ((g_edit_seen & mask) == mask) {
-      for (uint8_t i = 0; i < EDIT_PARAM_COUNT; i++) {
-        if (i >= expect || !(g_edit_seen & (1u << i))) g_param_edit_ok[OSC_EDIT_BASE + i] = 0;
+      for (uint8_t i = 0; i < OSC_EDIT_COUNT; i++) {
+        if (i >= expect || !(g_edit_seen & (1u << i))) g_param_edit_ok[osc_edit_slot(i)] = 0;
       }
       if (g_edit_dirty) { g_edit_dirty = false; start_edit_scan(); }
       else g_desc_phase = 3u;
@@ -1217,14 +1341,14 @@ static void desc_service(uint32_t now) {
         g_edit_wait = false; g_edit_try = 0;
       } else if ((uint32_t)(now - g_edit_t) >= 150u) {
         g_edit_wait = false;
-        if (++g_edit_try >= 2u) { g_edit_failed |= (uint8_t)(1u << g_edit_i); g_edit_try = 0; }
+        if (++g_edit_try >= 2u) { g_edit_failed |= (uint16_t)(1u << g_edit_i); g_edit_try = 0; }
       } else return;
     }
-    uint8_t done = (uint8_t)(g_edit_seen | g_edit_failed);
+    uint16_t done = (uint16_t)(g_edit_seen | g_edit_failed);
     uint8_t i = 0; while (i < expect && (done & (1u << i))) i++;
     if (i >= expect) {
-      for (uint8_t j = 0; j < EDIT_PARAM_COUNT; j++) {
-        if (j >= expect || !(g_edit_seen & (1u << j))) g_param_edit_ok[OSC_EDIT_BASE + j] = 0;
+      for (uint8_t j = 0; j < OSC_EDIT_COUNT; j++) {
+        if (j >= expect || !(g_edit_seen & (1u << j))) g_param_edit_ok[osc_edit_slot(j)] = 0;
       }
       if (g_edit_dirty) { g_edit_dirty = false; start_edit_scan(); }
       else g_desc_phase = 3u;
@@ -1360,7 +1484,7 @@ void loop() {
     type_req = (uint8_t)((type_req + 1u) % UNIT_COUNT);
   }
   static uint32_t last_req = 0;
-  static uint8_t req = 0;
+  static uint8_t req = 0, osc_req = 0;
   if (!g_presence_low && (uint32_t)(now - last_req) >= 300u) {
     last_req = now;
     if (req < 20u) {
@@ -1370,6 +1494,19 @@ void loop() {
       (void)nts1_panel_request_value(&g_panel, g_units[u].id, g_units[u].sub);
     }
     req = (uint8_t)((req + 1u) % (20u + UNIT_COUNT));
+    if (g_units[0].known && g_units[0].value != 0 && strcmp(lcd_unit_name(0), "OFF") != 0) {
+      uint8_t count = osc_param_count();
+      uint8_t edits = count > 2u ? (uint8_t)(count - 2u) : 0u;
+      if (edits > OSC_EDIT_COUNT) edits = OSC_EDIT_COUNT;
+      for (uint8_t n = 0; n < OSC_EDIT_COUNT; n++) {
+        uint8_t sub = osc_req;
+        osc_req = (uint8_t)((osc_req + 1u) % OSC_EDIT_COUNT);
+        if (sub < edits) {
+          (void)nts1_panel_request_value(&g_panel, NTS1_PARAM_OSC_EDIT, sub);
+          break;
+        }
+      }
+    }
   }
   bool conn = Bluefruit.connected();
   if (conn != g_ble_connected) { if (!conn) release_all_notes(); g_ble_connected = conn; g_status_dirty = true; }

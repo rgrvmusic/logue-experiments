@@ -13,6 +13,7 @@ const CMD = {
     SET_UNIT: 0x04,
     PING_REPLY: 0x41,
     VALUES: 0x42,
+    EXT_VALUES: 0x46,
     PARAM_ACK: 0x43,
     UNIT_ACK: 0x44,
     GET_DESCS: 0x05,
@@ -26,13 +27,14 @@ const CMD = {
     SEQ_CLOCK: 0x16,
 };
 
+const READ_PARAM_COUNT = 48;
 const PARAM_NAMES = [
     'OSC SHAPE',
     'OSC SHIFT',
     'OSC LFO RATE',
     'OSC LFO DEPTH',
     'FILT CUTOFF',
-    'FILT PEAK',
+    'FILT RESO',
     'FILT LFO RATE',
     'FILT LFO DEPTH',
     'AMP ATTACK',
@@ -51,6 +53,7 @@ const PARAM_NAMES = [
     '', '', '', '', '', '', '',
     '', '', '', '', '', '', '',
     '', '', '', '', '', '', '',
+    '', '', '',
 ];
 
 const UNIT_NAMES = [
@@ -80,7 +83,6 @@ const FIXED_RANGES = {
     4: [14, 15, 16],
     5: [17, 18, 19],
 };
-const FX_PARAM_NAMES = {"Acid Comp":["AMOUNT","THRESHOLD"],"Acid Distort":["DRIVE","SHAPE"],"Acid Filter":["FREQUENCY","RESONANCE","AMOUNT","WAVE","DECAY","MODE"],"AcidFX":["DRIVE","SHAPE","FREQ","RESO","AMOUNT","WAVE","DECAY","MODE","COMP","THRESH"],"AMIGA":["TYPE","DEPTH"],"RFX DLY":["TIME","FDBK","MIX"],"DISTORT":["DRIVE","MIX"],"RFX DRIVE":["CUTOFF","DRIVE","RES","LOW","MID","HIGH","MIX"],"E2 Filters":["CUTOFF","RESO","TYPE","DRIVE","MIX"],"RFX EQ":["LOW","HIGH","MID"],"RFX FILT":["CUTOFF","RES"],"RB COMP":["AMOUNT","THRESHOLD"],"RB DIST":["DRIVE","SHAPE"],"RB PCF":["FREQUENCY","RESONANCE","AMOUNT","WAVE","DECAY","MODE"],"RBX":["DRIVE","SHAPE","FREQ","RESO","AMOUNT","WAVE","DECAY","MODE","COMP","THRESH"],"RFX REV":["SIZE","DAMP","MIX"],"RFX":["CUTOFF","DRIVE","RES","LOW","MID","HIGH","MIX"],"700R":["LP CUT","HP CUT","RESO","BRIGHT"],"RG700S":["CUTOFF","RESO","MODE","BRIGHT"],"RG20":["CUTOFF","RES","DRIVE","MODE"],"TSTRCH":["TIME","MIX"]};
 const EG_PARAM_NAMES = {
     ADSR: ["ATTACK", "DECAY", "SUSTAIN", "RELEASE"],
     AHR: ["ATTACK", "HOLD", "RELEASE"],
@@ -98,17 +100,17 @@ function showKnob(index, on) {
 
 function refreshUnitKnobs(index) {
     const value = unitValues[index];
-    const unitName = (unitNameCache[index] && unitNameCache[index][value]) || '';
+    const off = value === 0;
     if (index === 0) {
-        const off = value === 0;
         for (let i = 0; i < 4; i++) showKnob(i, !off);
-        const count = unitParamCount[0][value] || 0;
-        for (let i = 0; i < 7; i++) {
-            const knob = knobEls[20 + i];
-            const hasLabel = knob && knob.getAttribute('label');
-            showKnob(20 + i, !off && i < count && !!hasLabel);
+        const oscSlots = [20, 21, 22, 23, 24, 25, 26, 48, 49, 50];
+        for (const slot of oscSlots) {
+            const knob = knobEls[slot];
+            const label = knob && knob.getAttribute('label');
+            showKnob(slot, !off && !!label);
         }
     } else if (index === 1) {
+        const unitName = (unitNameCache[index] && unitNameCache[index][value]) || '';
         const names = EG_PARAM_NAMES[unitName];
         const fixed = FIXED_RANGES[1];
         for (let i = 0; i < 4; i++) {
@@ -122,33 +124,19 @@ function refreshUnitKnobs(index) {
             }
         }
     } else if (index === 2) {
-        for (const i of FIXED_RANGES[2]) showKnob(i, true);
+        for (let i = 4; i <= 7; i++) showKnob(i, true);
     } else {
-        const off = value === 0;
         const fixed = FIXED_RANGES[index];
-        const fixedCount = fixed.length;
+        for (const slot of fixed) showKnob(slot, !off);
         const editRange = EDIT_RANGES[index];
-        const names = FX_PARAM_NAMES[unitName];
-        if (names) {
-            for (let i = 0; i < fixedCount; i++) {
-                showKnob(fixed[i], !off && i < names.length);
-                if (i < names.length) knobEls[fixed[i]].setAttribute('label', names[i]);
-            }
-            for (let i = 0; i < editRange[1]; i++) {
-                const param = fixedCount + i;
-                const knob = knobEls[editRange[0] + i];
-                if (!knob) continue;
-                const on = !off && param < names.length;
-                showKnob(editRange[0] + i, on);
-                if (on) knob.setAttribute('label', names[param]);
-            }
-        } else {
-            for (let i = 0; i < editRange[1]; i++) showKnob(editRange[0] + i, false);
-            for (const i of fixed) showKnob(i, !off);
+        for (let i = 0; i < editRange[1]; i++) {
+            const slot = editRange[0] + i;
+            const knob = knobEls[slot];
+            const label = knob && knob.getAttribute('label');
+            showKnob(slot, !off && !!label);
         }
     }
 }
-
 function refreshAllUnitKnobs() {
     for (let i = 0; i < 6; i++) refreshUnitKnobs(i);
 }
@@ -202,8 +190,8 @@ function applyUnitDescriptor(kind, a, b, c, name) {
     }
 }
 const KNOB_GROUPS = [
-    ['knobs-osc',        [20, 21, 22, 23, 24, 25, 26]],
-    ['knobs-osc-common', [0, 1, 2, 3]],
+    ['knobs-osc',        [0, 1, 20, 21, 22, 23, 24, 25, 26, 48, 49, 50]],
+    ['knobs-osc-common', [2, 3]],
     ['knobs-filter',     [4, 5, 6, 7]],
     ['knobs-ampeg',      [8, 9, 10, 11]],
     ['knobs-mod',        [27, 28, 29, 30, 31, 32, 33, 12, 13]],
@@ -218,6 +206,30 @@ const connectionText = $('connectionText');
 const portSelect = $('portSelect');
 const connectBtn = $('connectBtn');
 const octaveLabel = $('octaveLabel');
+const menuBtn = $('menu-btn');
+const menu = $('menu');
+const menuOverlay = $('menu-overlay');
+const menuClose = $('menu-close');
+let currentScene = 'config';
+
+function openMenu(open) {
+    menu.classList.toggle('open', open);
+    menuOverlay.classList.toggle('active', open);
+    menuBtn.setAttribute('aria-expanded', String(open));
+    menu.setAttribute('aria-hidden', String(!open));
+    menu.toggleAttribute('inert', !open);
+}
+
+function showScene(name) {
+    currentScene = name;
+    for (const scene of document.querySelectorAll('.scene')) {
+        scene.classList.toggle('active', scene.id === 'scene-' + name);
+    }
+    for (const item of document.querySelectorAll('.nav-item')) {
+        item.classList.toggle('active', item.dataset.scene === name);
+    }
+    openMenu(false);
+}
 
 let midi = null;
 let portPairs = [];
@@ -261,6 +273,8 @@ function setConnection(on, text) {
     connection.classList.toggle('connected', on);
     document.body.classList.toggle('connected', on);
     connectionText.textContent = text;
+    if (on && currentScene === 'config') showScene('main');
+    else if (!on && currentScene === 'main') showScene('config');
 }
 
 /* ---------------------------------------------------------------- MIDI */
@@ -529,7 +543,7 @@ function handleSysEx(d) {
         const panelId = d[4];
         const count = d[5];
         let at = 6;
-        for (let i = 0; i < PARAM_NAMES.length && i < count; i++, at += 2) {
+        for (let i = 0; i < READ_PARAM_COUNT && i < count; i++, at += 2) {
             if (at + 1 >= d.length - 1) break;
             const value = d[at] | (d[at + 1] << 7);
             const pending = pendingSet.get(i);
@@ -543,9 +557,16 @@ function handleSysEx(d) {
             }
             setKnobValue(i, value);
         }
-        for (let i = 0; i < UNIT_NAMES.length && PARAM_NAMES.length + i < count; i++, at += 2) {
+        for (let i = 0; i < UNIT_NAMES.length && READ_PARAM_COUNT + i < count; i++, at += 2) {
             if (at + 1 >= d.length - 1) break;
             setUnitDisplay(i, d[at] | (d[at + 1] << 7));
+        }
+    } else if (cmd === CMD.EXT_VALUES) {
+        if (d.length < 7) return;
+        const count = d[5];
+        let at = 6;
+        for (let i = 0; i < count && at + 1 < d.length - 1; i++, at += 2) {
+            setKnobValue(READ_PARAM_COUNT + i, d[at] | (d[at + 1] << 7));
         }
     } else if (cmd === CMD.PARAM_ACK) {
         // Echo is optional; the poll keeps all knobs in sync.
@@ -622,7 +643,13 @@ function makeUnits() {
             const value = Number(select.value);
             setUnitDisplay(i, value);
             sendSysEx(CMD.SET_UNIT, [i, value]);
-            setTimeout(() => { if (connected()) fetchDescriptors(0); }, 350);
+            for (const delay of [550, 1100, 1800]) {
+                setTimeout(() => {
+                    if (!connected()) return;
+                    descFetching = false;
+                    fetchDescriptors(0);
+                }, delay);
+            }
         });
         row.append(label, select);
         const host = $('unit-' + i);
@@ -635,12 +662,27 @@ function setUnitDisplay(index, value) {
     const select = unitEls[index];
     if (!select) return;
     if (unitValues[index] !== value) {
-        const range = EDIT_RANGES[index];
-        if (range) {
-            const [base, count] = range;
-            for (let i = 0; i < count; i++) {
-                const knob = knobEls[base + i];
+        if (index === 0) {
+            for (const slot of [0, 1]) {
+                const knob = knobEls[slot];
+                if (knob) knob.setAttribute('label', PARAM_NAMES[slot]);
+            }
+            for (const slot of [20, 21, 22, 23, 24, 25, 26, 48, 49, 50]) {
+                const knob = knobEls[slot];
                 if (knob) { knob.hidden = true; knob.setAttribute('label', ''); }
+            }
+        } else if (index >= 3) {
+            for (const slot of FIXED_RANGES[index]) {
+                const knob = knobEls[slot];
+                if (knob) knob.setAttribute('label', PARAM_NAMES[slot]);
+            }
+            const range = EDIT_RANGES[index];
+            if (range) {
+                const [base, count] = range;
+                for (let i = 0; i < count; i++) {
+                    const knob = knobEls[base + i];
+                    if (knob) { knob.hidden = true; knob.setAttribute('label', ''); }
+                }
             }
         }
     }
@@ -891,6 +933,14 @@ function clearSequencer() {
 }
 
 /* ---------------------------------------------------------------- startup */
+
+menuBtn.addEventListener('click', () => openMenu(!menu.classList.contains('open')));
+menuClose.addEventListener('click', () => openMenu(false));
+menuOverlay.addEventListener('click', () => openMenu(false));
+for (const item of document.querySelectorAll('.nav-item')) {
+    item.addEventListener('click', () => showScene(item.dataset.scene));
+}
+openMenu(false);
 
 connectBtn.addEventListener('click', connect);
 $('btBtn').addEventListener('click', connectBluetooth);
