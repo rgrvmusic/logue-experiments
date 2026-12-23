@@ -1,0 +1,5 @@
+#!/usr/bin/env node
+import('./nts3panelctl.mjs').catch((err) => {
+    console.error(err && err.message ? err.message : String(err));
+    process.exit(1);
+});

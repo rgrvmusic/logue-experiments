@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
+    <title>NTS-3 CLUE Web</title>
+    <meta name="theme-color" content="#CF1A37">
+    <meta name="description" content="NTS-3 CLUE web control over BLE MIDI and SysEx">
+    <link rel="stylesheet" href="style.css?v=1">
+</head>
+<body>
+    <div class="top-banner">
+        <button class="hamburger-button" id="menu-btn" type="button"
+                aria-controls="menu" aria-expanded="false"
+                aria-label="Open the navigation" title="Open the navigation">☰</button>
+        <div class="banner-title">NTS-3 CLUE</div>
+        <div class="connection-indicator" id="connection">
+            <span class="indicator-dot"></span>
+            <span class="indicator-text" id="connectionText">Disconnected</span>
+        </div>
+    </div>
+
+    <div class="container">
+        <div class="scene active" id="scene-config">
+        <section class="section" id="connect-section">
+            <div class="section-title">Connection</div>
+            <div class="unit-row">
+                <label for="portSelect">MIDI port</label>
+                <select id="portSelect"></select>
+                <button class="octave-btn" id="connectBtn" type="button">Connect MIDI</button>
+                <button class="octave-btn" id="btBtn" type="button">Connect Bluetooth</button>
+                <button class="octave-btn" id="pingBtn" type="button">Ping</button>
+            </div>
+            <div class="unit-row">
+                <button class="octave-btn" id="refreshNamesBtn" type="button">Refresh names</button>
+                <button class="octave-btn" id="readProgramBtn" type="button">Read program</button>
+                <span class="program-source" id="nts3Status">NTS-3 USB MIDI: not found</span>
+            </div>
+        </section>
+        </div>
+
+        <div class="scene" id="scene-main">
+        <div id="segments">
+            <section class="section param-section" id="seg-overall">
+                <div class="section-title">Overall</div>
+                <div class="overall-grid">
+                    <div class="overall-item">
+                        <div class="overall-label">Program</div>
+                        <div class="overall-value" id="progNumber">--</div>
+                    </div>
+                    <div class="overall-item">
+                        <div class="overall-label">Program name</div>
+                        <div class="overall-value" id="progName">--</div>
+                    </div>
+                    <div class="overall-item">
+                        <div class="overall-label">Routing</div>
+                        <div class="overall-value" id="progRouting">--</div>
+                    </div>
+                </div>
+                <div class="overall-display" id="progDisplay"></div>
+                <div class="overall-controls">
+                    <div class="overall-control">
+                        <label for="routingSelect">Routing</label>
+                        <select id="routingSelect">
+                            <option value="0">Serial</option>
+                            <option value="1">SerPar</option>
+                            <option value="2">Parser</option>
+                            <option value="3">1Para</option>
+                            <option value="4">2by2</option>
+                            <option value="5">3to1</option>
+                        </select>
+                    </div>
+                    <div class="overall-control">
+                        <label for="masterVolume">Volume</label>
+                        <input id="masterVolume" type="range" min="0" max="127" value="100">
+                    </div>
+                    <div class="overall-control">
+                        <label for="inputMute">Input mute</label>
+                        <button class="octave-btn" id="inputMute" type="button">OFF</button>
+                    </div>
+                    <div class="overall-control">
+                        <label for="bpmInput">BPM</label>
+                        <input id="bpmInput" type="number" min="20" max="300" value="120">
+                        <button class="octave-btn" id="bpmToggle" type="button">Clock OFF</button>
+                    </div>
+                </div>
+                <div class="overall-note">Routing, volume, mute and clock use the NTS-3 USB MIDI port when present.</div>
+            </section>
+
+            <section class="section param-section" id="seg-fx1">
+                <div class="section-title">FX 1</div>
+                <div class="fx-head">
+                    <span class="fx-name" id="fx-name-0">--</span>
+                    <div class="fx-controls">
+                        <button class="octave-btn" id="fx-on-0" type="button">OFF</button>
+                        <button class="octave-btn hold" id="fx-hold-0" type="button">HOLD</button>
+                        <button class="octave-btn freeze" id="fx-freeze-0" type="button">FREEZE</button>
+                    </div>
+                </div>
+                <div class="fx-select-row">
+                    <label for="fx-select-0">Effect</label>
+                    <input id="fx-select-0" type="range" min="0" max="127" value="0">
+                    <span id="fx-select-val-0">0</span>
+                </div>
+                <div class="knob-grid" id="knobs-fx1"></div>
+            </section>
+
+            <section class="section param-section" id="seg-fx2">
+                <div class="section-title">FX 2</div>
+                <div class="fx-head">
+                    <span class="fx-name" id="fx-name-1">--</span>
+                    <div class="fx-controls">
+                        <button class="octave-btn" id="fx-on-1" type="button">OFF</button>
+                        <button class="octave-btn hold" id="fx-hold-1" type="button">HOLD</button>
+                        <button class="octave-btn freeze" id="fx-freeze-1" type="button">FREEZE</button>
+                    </div>
+                </div>
+                <div class="fx-select-row">
+                    <label for="fx-select-1">Effect</label>
+                    <input id="fx-select-1" type="range" min="0" max="127" value="0">
+                    <span id="fx-select-val-1">0</span>
+                </div>
+                <div class="knob-grid" id="knobs-fx2"></div>
+            </section>
+
+            <section class="section param-section" id="seg-fx3">
+                <div class="section-title">FX 3</div>
+                <div class="fx-head">
+                    <span class="fx-name" id="fx-name-2">--</span>
+                    <div class="fx-controls">
+                        <button class="octave-btn" id="fx-on-2" type="button">OFF</button>
+                        <button class="octave-btn hold" id="fx-hold-2" type="button">HOLD</button>
+                        <button class="octave-btn freeze" id="fx-freeze-2" type="button">FREEZE</button>
+                    </div>
+                </div>
+                <div class="fx-select-row">
+                    <label for="fx-select-2">Effect</label>
+                    <input id="fx-select-2" type="range" min="0" max="127" value="0">
+                    <span id="fx-select-val-2">0</span>
+                </div>
+                <div class="knob-grid" id="knobs-fx3"></div>
+            </section>
+
+            <section class="section param-section" id="seg-fx4">
+                <div class="section-title">FX 4</div>
+                <div class="fx-head">
+                    <span class="fx-name" id="fx-name-3">--</span>
+                    <div class="fx-controls">
+                        <button class="octave-btn" id="fx-on-3" type="button">OFF</button>
+                        <button class="octave-btn hold" id="fx-hold-3" type="button">HOLD</button>
+                        <button class="octave-btn freeze" id="fx-freeze-3" type="button">FREEZE</button>
+                    </div>
+                </div>
+                <div class="fx-select-row">
+                    <label for="fx-select-3">Effect</label>
+                    <input id="fx-select-3" type="range" min="0" max="127" value="0">
+                    <span id="fx-select-val-3">0</span>
+                </div>
+                <div class="knob-grid" id="knobs-fx4"></div>
+            </section>
+
+            <section class="section param-section" id="seg-pad">
+                <div class="section-title">Touch Pad</div>
+                <div class="xy-pad" id="xyPad">
+                    <div class="xy-dot" id="xyDot"></div>
+                </div>
+                <div class="pad-controls">
+                    <button class="octave-btn" id="padHoldBtn" type="button">Latch OFF</button>
+                    <span>Hold or latch keeps the touch active</span>
+                </div>
+                <div class="pad-readout" id="padReadout">X 512 Y 512</div>
+            </section>
+        </div>
+        </div>
+
+        <div class="scene" id="scene-debug">
+        <section class="section" id="log-section">
+            <div class="section-title">Log</div>
+            <div id="log" class="log-box"><div>No messages</div></div>
+        </section>
+        </div>
+    </div>
+
+    <div class="menu-overlay" id="menu-overlay"></div>
+    <nav class="menu-panel" id="menu" aria-label="Views" aria-hidden="true" inert>
+        <button class="menu-close" id="menu-close" type="button" aria-label="Close the navigation">×</button>
+        <div class="menu-items">
+            <button class="nav-item active" data-scene="config" type="button">Config</button>
+            <button class="nav-item" data-scene="main" type="button">Main</button>
+            <button class="nav-item" data-scene="debug" type="button">Debug</button>
+        </div>
+    </nav>
+
+    <script src="vendor/pad-knob.js"></script>
+    <script type="module" src="app.js?v=1"></script>
+</body>
+</html>
